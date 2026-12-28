@@ -1,0 +1,78 @@
+const {chromium}=require('playwright'),fs=require('fs'),a=require('assert');
+const H={Authorization:'Bearer owner','Content-Type':'application/json'},FS='http://127.0.0.1:8080/v1/projects/sr-shoes/databases/(default)/documents/',AU='http://127.0.0.1:9099/';
+const val=v=>v===null?{nullValue:null}:Array.isArray(v)?{arrayValue:{values:v.map(val)}}:typeof v==='object'?{mapValue:{fields:Object.fromEntries(Object.entries(v).map(([k,x])=>[k,val(x)]))}}:typeof v==='string'?{stringValue:v}:typeof v==='boolean'?{booleanValue:v}:Number.isInteger(v)?{integerValue:v}:{doubleValue:v};
+const put=(p,o)=>fetch(FS+p,{method:'PATCH',headers:H,body:JSON.stringify(val(o).mapValue)}).then(async r=>{if(!r.ok)throw Error(await r.text())});
+const list=async c=>((await(await fetch(FS+c+'?pageSize=300',{headers:H})).json()).documents||[]);
+const un=v=>'mapValue'in v?Object.fromEntries(Object.entries(v.mapValue.fields||{}).map(([k,x])=>[k,un(x)])):'arrayValue'in v?(v.arrayValue.values||[]).map(un):'integerValue'in v?+v.integerValue:Object.values(v)[0];
+const docs=async c=>(await list(c)).map(d=>({id:d.name.split('/').pop(),...un({mapValue:d})}));
+const shots=__dirname+'/shots';fs.mkdirSync(shots,{recursive:true});
+(async()=>{
+ await fetch('http://127.0.0.1:8080/emulator/v1/projects/sr-shoes/databases/(default)/documents',{method:'DELETE'});await fetch(AU+'emulator/v1/projects/sr-shoes/accounts',{method:'DELETE',headers:H});
+ const su=await(await fetch(AU+'identitytoolkit.googleapis.com/v1/accounts:signUp?key=x',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:'owner@test.local',password:'ownerpass1',returnSecureToken:true})})).json();
+ const snap=[{id:'N100',displayName:'SM_414_RUNNING',brand:'SPARX',category:'Sports Shoes',gender:'Men',color:'BLACK RED',images:[],sizes:[{label:'8',stock:2,price:999}]}];
+ await put('catalog_products/__snapshot_0',{of:1,part:0,data:JSON.stringify(snap)});
+ const b=await chromium.launch(),errs=[];global.B=b;global.ERR=errs;
+ const mk=async(o={})=>{const c=await b.newContext({viewport:{width:1366,height:850},deviceScaleFactor:2,...o});await c.route(/gstatic\.com\/firebasejs\/10\.12\.2\/(.*)/,r=>r.fulfill({path:'node_modules/firebase/'+r.request().url().split('/').pop(),contentType:'text/javascript'}));const p=await c.newPage();p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>m.type()==='error'&&errs.push(m.text()));p.setDefaultTimeout(8000);await p.goto('http://localhost:5000/shop/');return p};
+ const login=async(p,u,pin)=>{await p.locator('#lu,#other').first().waitFor();if(await p.locator('#lu').count()===0){const n=p.locator('#other');await n.waitFor();await n.click()}await p.fill('#lu',u);await p.fill('#lp',pin);await p.click('#lf button.main')};
+ const home=p=>p.locator('h1',{hasText:'Hello'}).waitFor();
+ const shop=await mk();await login(shop,'owner@test.local','ownerpass1');
+ await shop.locator('text=Not set up yet').waitFor();a.equal(await shop.textContent('#uid'),su.localId);console.log('1 owner without role is refused');
+ await put('erp_users/'+su.localId,{name:'Rahul Sharma',role:'owner',active:true,staffId:'owner'});
+ await shop.click('#re');await home(shop);
+ // staff + pc
+ await shop.click('[data-go=staff]');await shop.click('#pc');await shop.click('dialog button.main');await shop.locator('text=This computer is approved').waitFor();
+ const add=async(n,u,role,pin)=>{await shop.click('#add');await shop.fill('[data-k=name]',n);await shop.fill('[data-k=username]',u);await shop.selectOption('[data-k=role]',role);await shop.fill('[data-k=pin]',pin);await shop.fill('[data-k=pin2]',pin);await shop.click('dialog button.main');await shop.locator('td',{hasText:n}).waitFor()};
+ await add('Kashish Sharma','kashish','purchase','482913');await add('Mukesh Varma','mukesh','counter','730264');await shop.locator('#toast:not(.on)').waitFor();await shop.screenshot({path:shots+'/staff.png'});
+ await shop.click('#hm');await shop.click('[data-go=suppliers]');await shop.click('#add');await shop.fill('[data-k=name]','Test Footwear Agency');await shop.click('dialog button.main');await shop.locator('td',{hasText:'Test Footwear'}).waitFor();
+ console.log('2 owner added PC, staff, supplier');
+ // staff at home refused
+ const away=await mk();await login(away,'kashish','482913');await away.locator('text=only on the shop PC').waitFor();console.log('3 staff refused on other computer');
+ await shop.click('#lk');await login(shop,'kashish','111111');await shop.locator('#toast.b').waitFor();a.match(await shop.textContent('#toast'),/Wrong PIN/);await shop.fill('#lp','482913');await shop.click('#lf button.main');await home(shop);
+ a.equal(await shop.locator('[data-go=staff]').count(),0);
+ // entry
+ await shop.click('[data-go=purchases]');await shop.click('#new');await shop.locator('[data-d=billNo]').waitFor();
+ const d=new Date(Date.now()+19800000).toISOString().slice(0,10);
+ await shop.selectOption('[data-d=supplierId]',{label:'Test Footwear Agency'});await shop.fill('[data-d=billNo]','TF/001');await shop.fill('[data-d=billDate]',d);await shop.fill('[data-d=paperPairs]','14');
+ await shop.fill('[data-a=article]','Zed 10');await shop.fill('[data-a=brand]','sparks');await shop.press('[data-a=brand]','Tab');await shop.locator('dialog >> text=Did you mean').waitFor();await shop.click('dialog button.main');await shop.waitForFunction(()=>document.querySelector('[data-a=brand]').value==='Sparx');
+ await shop.selectOption('[data-a=category]','Sports Shoes');await shop.selectOption('[data-a=gender]','Men');
+ const colour=async(i,...cs)=>{await shop.locator('.cbtn').nth(i).click();for(const c of cs){await shop.fill('#cq',c);await shop.press('#cq','Enter')}await shop.click('#cok')};
+ await colour(0,'blk','red');const R=i=>shop.locator('[data-rid]').nth(i);
+ await R(0).locator('[data-r=mrp]').fill('1299');await R(0).locator('[data-r=rate]').fill('700');await R(0).locator('[data-r=sell]').fill('999');await R(0).locator('[data-set]').selectOption('6-10: 1-2-2-2-1');
+ await R(0).locator('[data-do=copy]').click();await colour(1,'navy');for(const[s,q]of[[7,1],[9,1]])await R(1).locator(`[data-q="${s}"]`).fill(''+q);
+ await shop.fill('[data-d=freight]','176');await shop.fill('[data-d=paperTotal]','9976');await shop.selectOption('[data-p=status]','Unpaid');
+ await shop.locator('#send').waitFor();a.match(await R(0).textContent(),/8/);await shop.screenshot({path:shots+'/entry.png',fullPage:true});
+ // reload keeps entry
+ await shop.waitForTimeout(400);await shop.reload();await home(shop);await shop.click('[data-go=purchases]');await shop.click('#cont');await shop.locator('#send').click();await shop.locator('text=Waiting for another').waitFor();
+ console.log('4 entry typed, kept over reload, sent for count');
+ await shop.click('#lk');await login(shop,'mukesh','730264');await home(shop);a.equal(await shop.locator('[data-go=purchases]').count(),0);
+ await shop.click('[data-go=counting]');await shop.click('[data-go=count]');await shop.locator('[data-c]').nth(0).fill('8');await shop.locator('[data-c]').nth(1).fill('5');await shop.screenshot({path:shots+'/count.png'});await shop.click('#cf button.main');await home(shop);
+ await shop.click('#lk');await shop.locator('.people button',{hasText:'Kashish'}).click();await shop.fill('#lp','482913');await shop.click('#lf button.main');await home(shop);
+ await shop.click('[data-go=purchases]');await shop.click('[data-op]');await shop.locator('text=counted 13; this entry has 14').waitFor();a.equal(await shop.locator('#post').count(),0);await shop.click('#recall');await shop.click('#send');
+ await shop.click('#lk');await login(shop,'mukesh','730264');await home(shop);await shop.click('[data-go=counting]');await shop.click('[data-go=count]');await shop.locator('[data-c]').nth(0).fill('8');await shop.locator('[data-c]').nth(1).fill('6');await shop.click('#cf button.main');await home(shop);
+ await shop.click('#lk');await login(shop,'kashish','482913');await home(shop);await shop.click('[data-go=purchases]');await shop.click('[data-op]');await shop.click('#post');await shop.click('dialog button.main');
+ await shop.locator('h1',{hasText:'Stickers for P-1001'}).waitFor();a.match(await shop.textContent('#pr'),/14/);await shop.screenshot({path:shots+'/stickers.png'});
+ await shop.evaluate(()=>window.print=()=>{});await shop.click('#pr');a.equal(await shop.locator('#print .st').count(),14);await shop.pdf({path:shots+'/st.pdf',preferCSSPageSize:true});
+ let it=await docs('erp_items'),co=await docs('erp_costs');a.equal(it.length,2);a.deepEqual(it.map(i=>i.id).sort(),['S1001','S1002']);a.equal(it.flatMap(i=>Object.values(i.batches)).reduce((s,x)=>s+x.q,0),14);
+ a.ok(Math.abs(co.flatMap(c=>Object.values(c).filter(x=>x.v)).reduce((s,x)=>s+x.v,0)-9976)<.2);a.equal((await docs('erp_drafts')).length,0);
+ console.log('5 wrong count blocked, right count saved: 14 pairs, value 9976, codes S1001 S1002');
+ // second purchase: same bill no blocked; mismatch needs owner; old article keeps its code; big entry
+ await shop.click('[data-go=purchases]');await shop.click('#new');await shop.selectOption('[data-d=supplierId]',{label:'Test Footwear Agency'});await shop.fill('[data-d=billNo]','tf-001');await shop.fill('[data-d=billDate]',d);await shop.fill('[data-d=paperPairs]','5');
+ await shop.fill('[data-a=article]','sm 414');await shop.click('[data-hit]');await R(0).locator('[data-r=rate]').waitFor();a.equal(await shop.inputValue('[data-a=brand]'),'Sparx');
+ await colour(0,'black');a.match(await R(0).textContent(),/N100/);await R(0).locator('[data-r=mrp]').fill('1099');await R(0).locator('[data-r=rate]').fill('500');await R(0).locator('[data-r=sell]').fill('899');await R(0).locator('[data-q="8"]').fill('4');await shop.fill('[data-d=paperTotal]','2500');await shop.selectOption('[data-p=status]','Paid');await shop.selectOption('[data-p=mode]','UPI');await shop.fill('[data-p=ref]','U123');
+ await shop.click('#send');await shop.locator('text=Waiting for another').waitFor();await shop.click('#lk');await login(shop,'mukesh','730264');await home(shop);await shop.click('[data-go=counting]');await shop.click('[data-go=count]');await shop.fill('[data-c]','4');await shop.click('#cf button.main');await home(shop);
+ await shop.click('#lk');await login(shop,'kashish','482913');await home(shop);await shop.click('[data-go=purchases]');await shop.click('[data-op]');await shop.click('#askow');await shop.fill('#rs','1 pair short');await shop.click('dialog button.main');await shop.locator('text=Waiting for the owner').waitFor();
+ const ph=await mk({viewport:{width:390,height:844}});await login(ph,'owner@test.local','ownerpass1');await home(ph);await ph.locator('.badge').waitFor();await ph.screenshot({path:shots+'/owner-phone.png'});await ph.click('[data-go=approvals]');await ph.click('[data-y]');await ph.locator('text=Nothing is waiting').waitFor();
+ await shop.click('#post');await shop.click('dialog button.main');await shop.locator('#toast.b').waitFor();a.match(await shop.textContent('#toast'),/already entered/);
+ await shop.fill('[data-d=billNo]','TF/002');await shop.click('#post');await shop.click('dialog button.main');await shop.locator('h1',{hasText:'P-1002'}).waitFor();
+ it=await docs('erp_items');a.ok(it.find(i=>i.id==='N100'));console.log('6 duplicate bill blocked, owner approved difference on phone, old code N100 kept');
+ await ph.click('#hm');await ph.click('[data-go=today]');await ph.locator('text=Paid Test Footwear').waitFor();await ph.screenshot({path:shots+'/today.png',fullPage:true});
+ // purchase staff can't read costs from the console
+ const rd=await shop.evaluate(async()=>{const o={};for(const c of['costs','purchase_costs','log','devices'])o[c]=await firebase.firestore().collection('erp_'+c).get().then(()=>'READ',e=>e.code);return o});a.ok(Object.values(rd).every(x=>x==='permission-denied'),JSON.stringify(rd));
+ // big bill: 25 articles x 2 colours by owner
+ await shop.click('#lk');await login(shop,'owner@test.local','ownerpass1');await home(shop);
+ await shop.evaluate(async d=>{D=blank();const s=suppliers[0];Object.assign(D,{supplierId:s.id,supplierName:s.name,billNo:'BIG1',billDate:d,paperPairs:'200',paperTotal:'100000'});D.pay.status='Unpaid';D.articles=Array.from({length:25},(_,i)=>({...blankArt(),article:'Big '+i,brand:'Sparx',category:'Sports Shoes',gender:'Men',rows:['Black','White'].map(c=>({...blankRow(),colours:[c],mrp:'900',rate:'500',sell:'800',q:{7:'1',8:'2',9:'1'}}))}));await go('entry')},d);
+ const t=Date.now();await shop.click('#post');await shop.click('dialog button.main');await shop.locator('h1',{hasText:'P-1003'}).waitFor({timeout:20000});console.log('7 50-colour bill saved by owner in',Date.now()-t,'ms');
+ await shop.click('[data-go=purchases]');await shop.locator('[data-go=purchase]').first().click();await shop.locator('text=Real cost').waitFor();
+ await shop.evaluate(()=>{window.LOCK_MS=500});await shop.locator('text=Locked after 2 minutes').waitFor();console.log('8 auto-lock works');await shop.screenshot({path:shots+'/login.png'});
+ console.log('page errors:',errs.filter(e=>!/400|permission|Wrong|403/.test(e)));await b.close();
+})().catch(async e=>{for(const [i,c] of B.contexts().entries())await c.pages()[0].screenshot({path:shots+'/fail'+i+'.png',fullPage:true});console.log(ERR.slice(-4));console.error('FAIL',e.message.slice(0,1200),e.stack.split('\n').filter(x=>/ui.js/.test(x)).join('\n'));process.exit(1)});
