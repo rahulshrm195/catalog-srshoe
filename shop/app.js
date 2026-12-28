@@ -1,5 +1,5 @@
 /* SR Shoes shop app. Step 1: staff logins and purchase entry. The database rules in firestore-shop.rules do the real protecting. */
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 firebase.initializeApp({ apiKey: 'AIzaSyBtt5-5BfxTLUxjGWwS1kSGxY6d6heF0ng', authDomain: 'sr-shoes.firebaseapp.com', projectId: 'sr-shoes', messagingSenderId: '80079081348', appId: '1:80079081348:web:508c19766d6bdf5fbf57d1' });
 const LOCAL = location.hostname === 'localhost'; // tests only: a local copy of the database, never the real one
 const auth = firebase.auth(), db = firebase.firestore();
@@ -201,9 +201,14 @@ async function loadCatalog(){
   if (catalog) return catalog; const c = db.collection('catalog_products'); catalog = [];
   try {
     const set = await c.doc('__settings').get(); if (set.exists && set.data().categories) categories = [...set.data().categories, 'Other'].filter((x, i, a) => a.indexOf(x) === i);
-    const a = await c.doc('__snapshot_0').get(); if (!a.exists) return catalog;
-    const rest = await Promise.all(Array.from({ length: a.data().of - 1 }, (_, i) => c.doc('__snapshot_' + (i + 1)).get()));
-    catalog = JSON.parse([a, ...rest].map(d => d.data().data).join(''));
+    // Every part must be from the same publish; if someone publishes while we read, read again.
+    for (let n = 0; ; n++){
+      const a = await c.doc('__snapshot_0').get(); if (!a.exists) return catalog;
+      const all = [a, ...await Promise.all(Array.from({ length: a.data().of - 1 }, (_, i) => c.doc('__snapshot_' + (i + 1)).get()))];
+      if (all.every(d => d.exists && d.data().t === a.data().t)){ catalog = JSON.parse(all.map(d => d.data().data).join('')); break; }
+      if (n === 2) throw new Error('catalog changed while loading');
+      await new Promise(r => setTimeout(r, 1000));
+    }
   } catch (e){ console.warn('catalog', e.message); catalog = null; return []; }
   return catalog;
 }
@@ -238,13 +243,13 @@ VIEWS.purchases = async () => {
   $$('[data-op]').forEach(b => b.onclick = () => { D = { ...ds.docs.find(d => d.id === b.dataset.op).data().d, id: b.dataset.op }; go('entry'); });
 };
 VIEWS.purchase = async id => {
-  const [s, cost, ph] = await Promise.all([col('purchases').doc(id).get(), can.books() ? col('purchase_costs').doc(id).get() : null, col('photos').doc(id).get()]);
+  const [s, cost, ph] = await Promise.all([col('purchases').doc(id).get(), can.books() ? col('purchase_costs').doc(id).get() : null, can.books() ? col('photos').doc(id).get() : null]); // the bill photo shows purchase rates
   const p = s.data(), k = cost && cost.exists ? cost.data().rows : null;
   app.innerHTML = `<div class="row"><h1>${esc(p.no)} · ${esc(p.supplierName)}</h1><span style="flex:1"></span><button id="st" class="main">Print stickers</button></div>
     <p class="muted">Bill ${esc(p.billNo)} of ${nice(p.billDate)}, received ${nice(p.recDate)}. Entered by ${esc(p.byName)}, boxes counted by ${esc(p.countedByName || 'nobody (owner entry)')}.</p>
     ${p.reason ? `<div class="box">Saved with a difference, approved by the owner: ${esc(p.reason)}</div>` : ''}
     <div class="card scroll"><table><tr><th>Code</th><th>Item</th><th>Sizes</th><th class="right">Pairs</th><th class="right">MRP</th><th class="right">Selling</th>${k ? '<th class="right">Real cost</th>' : ''}</tr>${p.lines.map((l, i) => `<tr><td>${esc(l.code)}</td><td>${esc(l.name)}</td><td>${l.moves.map(m => esc(m.size) + ': ' + m.qty).join(', ')}</td><td class="right">${l.qty}</td><td class="right">${l.mrp ? C.money(l.mrp) : '–'}</td><td class="right">${l.sell ? C.money(l.sell) : '–'}</td>${k ? `<td class="right">${C.money(k[i].real)}</td>` : ''}</tr>`).join('')}</table></div>
-    <div class="card"><b>${p.pairs}</b> pairs or pieces · Bill total <b>${C.money(p.paperTotal)}</b> · ${esc(p.pay.status)}${p.pay.status !== 'Unpaid' ? ` ${C.money(p.pay.amount)} by ${esc(p.pay.mode)} ${esc(p.pay.ref)}` : ''}</div>${ph.exists ? `<div class="card"><h2>Bill photo</h2><img src="${esc(ph.data().img)}" alt="Supplier bill" style="max-width:100%"></div>` : ''}`;
+    <div class="card"><b>${p.pairs}</b> pairs or pieces · Bill total <b>${C.money(p.paperTotal)}</b> · ${esc(p.pay.status)}${p.pay.status !== 'Unpaid' ? ` ${C.money(p.pay.amount)} by ${esc(p.pay.mode)} ${esc(p.pay.ref)}` : ''}</div>${ph && ph.exists ? `<div class="card"><h2>Bill photo</h2><img src="${esc(ph.data().img)}" alt="Supplier bill" style="max-width:100%"></div>` : ''}`;
   $('#st').onclick = () => go('stickers', p);
 };
 

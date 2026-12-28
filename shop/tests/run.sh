@@ -4,4 +4,5 @@ set -e; here=$(cd "$(dirname "$0")" && pwd); work=$(mktemp -d); cp "$here"/{ui.j
 { echo "rules_version = '2'; service cloud.firestore { match /databases/{database}/documents { match /catalog_products/{id} { allow read, write: if true; }"; cat "$here/../firestore-shop.rules"; echo "}}"; } > test.rules
 npm init -y >/dev/null; npm i --no-audit --no-fund firebase-tools@13 firebase@10.12.2 @firebase/rules-unit-testing@3
 python3 -m http.server 5000 --bind 127.0.0.1 --directory "$here/../.." >/dev/null 2>&1 & trap "kill $!" EXIT
+node "$here/catalog.js"
 npx firebase emulators:exec --project sr-shoes "node rules.js && node ui.js"

@@ -14,7 +14,7 @@
      CONFIG — edit these three blocks, then deploy.
      ============================================================ -->
 <script>
-const APP_VERSION = "1.15.3"; // bump this on every reupload — shown in Admin so you can confirm the live file
+const APP_VERSION = "1.15.4"; // bump this on every reupload — shown in Admin so you can confirm the live file
 
 const CONFIG = {
   // 1) Paste your Firebase project config here (Project settings → Your apps → Web app).
@@ -1887,6 +1887,8 @@ $('#navSales').onclick=async()=>{ showView('sales'); renderSales(); if(!cachedPr
    ===================================================================== */
 let cachedProducts=null, previewMode=false, trackingStartPub=null;
 const CACHE_KEY='sr_catalog_cache_v3', CACHE_TTL=6*60*60*1000; // 6h — data only changes via daily import + admin edits, both of which invalidate immediately below
+// The saved copy only speeds up the next visit: a full or blocked browser storage must never affect this one.
+function saveClientCache(o){ try{ localStorage.setItem(CACHE_KEY,JSON.stringify(o)); }catch(e){ console.warn('Catalog copy not saved',e.name); } }
 function invalidateClientCache(){ cachedProducts=null; try{ localStorage.removeItem(CACHE_KEY); }catch(e){} }
 async function loadClient(){
   const box=$('#clientResults');
@@ -1904,13 +1906,13 @@ async function loadClient(){
       try{
         // Preferred path: the published snapshot — a few reads per visit.
         const snapData=await readSnapshot(); cachedProducts=snapData.list; trackingStartPub=snapData.ts;
-        localStorage.setItem(CACHE_KEY,JSON.stringify({t:Date.now(),pub:snapData.t,ts:snapData.ts,d:cachedProducts}));
+        saveClientCache({t:Date.now(),pub:snapData.t,ts:snapData.ts,d:cachedProducts});
       }catch(snapErr){
         // Fallback: nothing published yet (first run before any import/publish) — direct Firestore query.
         try{
           const snap=await db.collection(COL).where('inStock','==',true).get();
           cachedProducts=snap.docs.map(d=>({id:d.id,...d.data()}));
-          localStorage.setItem(CACHE_KEY,JSON.stringify({t:Date.now(),d:cachedProducts}));
+          saveClientCache({t:Date.now(),d:cachedProducts});
         }catch(e){ console.error(e); cachedProducts=SAMPLE.slice(); previewMode=true; }
       }
     } else { cachedProducts=SAMPLE.slice(); previewMode=true; }
