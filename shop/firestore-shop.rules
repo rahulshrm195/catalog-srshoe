@@ -62,7 +62,9 @@
     }
     match /erp_drafts/{id} {
       allow read, delete: if erpBuyer();
-      allow create, update: if erpBuyer() && !exists(/databases/$(database)/documents/erp_purchases/$(id));
+      // Each save is the next version, so a screen holding an older copy can't overwrite newer work.
+      allow create: if erpBuyer() && request.resource.data.v == 1 && !exists(/databases/$(database)/documents/erp_purchases/$(id));
+      allow update: if erpBuyer() && request.resource.data.v == resource.data.v + 1 && !exists(/databases/$(database)/documents/erp_purchases/$(id));
     }
     // Box count by a second person.
     match /erp_counts/{id} {
@@ -100,7 +102,7 @@
       function approved() {
         let a = get(/databases/$(database)/documents/erp_approvals/$(id)).data;
         return a.status == 'yes' && a.okRev == p().billRev && a.pairs == p().pairs && a.paperPairs == p().paperPairs
-          && a.paperTotal == p().paperTotal && a.calcTotal == p().calcTotal;
+          && a.paperTotal == p().paperTotal && a.calcTotal == p().calcTotal && a.photo == p().photo;
       }
       // Supplier + financial year + bill number, rebuilt here so the app can't send a different key.
       function billKey() {
@@ -110,6 +112,7 @@
       // The bill number entry, the costs and the activity line must be saved in this same write.
       function complete() {
         return p().billKey == billKey()
+          && (p().photo == '' || exists(/databases/$(database)/documents/erp_photos/$(id + '_' + p().photo)))
           && getAfter(/databases/$(database)/documents/erp_billkeys/$(p().billKey)).data.purchase == id
           && existsAfter(/databases/$(database)/documents/erp_purchase_costs/$(id))
           && !exists(/databases/$(database)/documents/erp_log/$('p_' + id))
@@ -158,8 +161,10 @@
     }
     match /erp_photos/{id} {
       // The photo shows the purchase rates, so after saving only the owner and accountant can open it.
-      allow get: if erpBooks() || (erpBuyer() && !exists(/databases/$(database)/documents/erp_purchases/$(id)));
-      allow create, update, delete: if erpBuyer() && !exists(/databases/$(database)/documents/erp_purchases/$(id));
+      // Its ID is the entry's ID, "_" and a photo number. A photo is never changed, only replaced by a new one.
+      function open() { return erpBuyer() && !exists(/databases/$(database)/documents/erp_purchases/$(id.split('_')[0])); }
+      allow get: if erpBooks() || open();
+      allow create, delete: if open();
     }
     // Activity log: everyone can add their own lines, only the owner reads, nobody can change it.
     match /erp_log/{id} {

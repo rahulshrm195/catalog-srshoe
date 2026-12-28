@@ -2,8 +2,8 @@
 (function(root){
 const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
 const num = v => { const n = parseFloat(String(v ?? '').replace(/[,₹\s]/g, '')); return isFinite(n) ? n : 0; };
-/* A clean amount: digits with up to 2 decimals. Blank is fine here; minus signs and stray letters are not. */
-const okNum = v => /^(\d+(\.\d{0,2})?|\.\d{1,2})?$/.test(String(v ?? '').replace(/[,₹\s]/g, ''));
+/* A clean amount: digits with up to 2 decimals, commas only where Indian numbers have them (1,00,000). Blank is fine here. */
+const okNum = v => /^(((\d{1,2},)(\d{2},)*\d{3}|\d+)(\.\d{0,2})?|\.\d{1,2})?$/.test(String(v ?? '').trim().replace(/^₹\s*/, ''));
 const whole = v => /^\d*$/.test(String(v ?? '').trim());
 const money = n => '₹' + (Math.round(n * 100) / 100).toLocaleString('en-IN', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
 const range = (a, b, s = '') => Array.from({ length: b - a + 1 }, (_, i) => (a + i) + s);
@@ -43,7 +43,7 @@ function hash(s){ // cyrb53
 /* Fingerprints. A box count belongs to exactly these goods, an owner's approval to exactly this whole entry. The salt keeps a counter from working quantities out. */
 const goodsOf = d => (d.articles || []).map(a => [a.type, a.article, a.brand, a.gender, (a.rows || []).map(w => [w.rid, w.code || '', w.colours || [], num(w.mrp), Object.entries(w.q || {}).filter(x => num(x[1])).map(([s, q]) => s + ':' + num(q)).sort()])]);
 const goodsRev = d => hash(JSON.stringify([d.salt, goodsOf(d)]));
-const billRev = d => hash(JSON.stringify([d.salt, goodsOf(d), d.supplierId, d.billNo, d.billDate, d.recDate, num(d.paperPairs), num(d.paperTotal), num(d.freight), num(d.disc), d.discType, d.pay ? [d.pay.status, num(d.pay.amount), d.pay.mode, d.pay.ref] : [],
+const billRev = d => hash(JSON.stringify([d.salt, goodsOf(d), d.supplierId, d.billNo, d.billDate, d.recDate, num(d.paperPairs), num(d.paperTotal), num(d.freight), num(d.disc), d.discType, d.photo || '', d.pay ? [d.pay.status, num(d.pay.amount), d.pay.mode, d.pay.ref] : [],
   (d.articles || []).map(a => [a.category, a.style, a.sizes, a.rack, num(a.gst), !!a.incl, num(a.disc), (a.rows || []).map(w => [num(w.rate), num(w.sell)])])]));
 function distance(a, b){
   let p = Array.from({ length: b.length + 1 }, (_, i) => i);
@@ -86,12 +86,12 @@ function calc(d){
 const colourKey = a => (a || []).map(key).join('/');
 /* Everything that must be fixed before the entry can go for counting. */
 function problems(d, today){
-  const out = [], c = calc(d);
+  const out = [], c = calc(d), colourOf = {};
   if (!d.supplierId) out.push('Pick the supplier');
   if (!key(d.billNo)) out.push('Type the supplier bill number');
   if (!d.billDate) out.push('Pick the bill date'); else if (d.billDate > today) out.push('Bill date can’t be in the future');
   if (!d.recDate) out.push('Pick the received date'); else if (d.recDate > today) out.push('Received date can’t be in the future');
-  const amount = (v, name) => { if (!okNum(v)) out.push(name + ': type only a number, for example 1299 or 1299.50'); };
+  const amount = (v, name) => { if (!okNum(v)) out.push(name + ': type only a number, for example 1299.50 or 1,00,000'); };
   amount(d.paperTotal, 'Total on the paper bill'); amount(d.freight, 'Freight'); amount(d.disc, 'Bill discount'); if (d.pay && d.pay.status === 'Part paid') amount(d.pay.amount, 'Amount paid');
   if (!whole(d.paperPairs)) out.push('Pairs on the bill must be a whole number');
   else if (!num(d.paperPairs)) out.push('Type the pairs on the bill');
@@ -117,6 +117,7 @@ function problems(d, today){
       if (!num(w.rate)) out.push(r + ': type the bill rate');
       if (bag) return;
       if (a.type === 'Footwear' && !(w.colours || []).length) out.push(r + ': pick the colour');
+      if (w.code){ const k = colourKey(w.colours); if (w.code in colourOf && colourOf[w.code] !== k) out.push(r + ': code ' + w.code + ' is already used for another colour in this entry. Remove this row and use “Add colour”'); colourOf[w.code] = k; }
       if (!num(w.mrp)) out.push(r + ': type the MRP');
       if (!num(w.sell)) out.push(r + ': type the selling price');
       if (num(w.sell) > num(w.mrp)) out.push(r + ': selling price is above MRP');
@@ -169,6 +170,9 @@ function addToBatches(batches, row, nextBarcode, info){
   });
   return { batches: out, moves };
 }
-const api = { r2, num, okNum, ident, itemKey, billKey, goodsRev, billRev, money, SIZE_LISTS, SIZE_FOR, SIZE_SETS, GENDERS, TYPES, LISTS, CATEGORIES, key, match, tidy, qtyOf, unitCost, calc, colourKey, problems, warnings, shortName, code128, barcodeSvg, addToBatches };
+/* Text search over many items: the words are prepared once, not on every key press. */
+const searchIndex = (list, text) => list.map(x => ({ x, k: key(text(x)) }));
+function search(index, words, limit){ const out = []; for (const e of index) if (words.every(w => e.k.includes(w))){ out.push(e.x); if (out.length >= limit) break; } return out; }
+const api = { searchIndex, search, r2, num, okNum, ident, itemKey, billKey, goodsRev, billRev, money, SIZE_LISTS, SIZE_FOR, SIZE_SETS, GENDERS, TYPES, LISTS, CATEGORIES, key, match, tidy, qtyOf, unitCost, calc, colourKey, problems, warnings, shortName, code128, barcodeSvg, addToBatches };
 if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(this);
