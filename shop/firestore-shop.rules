@@ -128,7 +128,8 @@
         && request.resource.data.barcode >= resource.data.barcode;
     }
     match /erp_photos/{id} {
-      allow get: if erpBuyer() || erpBooks();
+      // The photo shows the purchase rates, so after saving only the owner and accountant can open it.
+      allow get: if erpBooks() || (erpBuyer() && !exists(/databases/$(database)/documents/erp_purchases/$(id)));
       allow create, update, delete: if erpBuyer() && !exists(/databases/$(database)/documents/erp_purchases/$(id));
     }
     // Activity log: everyone can add their own lines, only the owner reads, nobody can change it.
