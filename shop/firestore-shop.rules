@@ -1,0 +1,139 @@
+    // ===== SR SHOES SHOP APP: START =====
+    // Paste this whole block inside "match /databases/{database}/documents { ... }",
+    // just before its last closing bracket. It only adds the erp_ areas; the catalog rules stay as they are.
+    // The app only hides things on screen. These rules are what really stop a staff login.
+
+    function erpMe() { return get(/databases/$(database)/documents/erp_users/$(request.auth.uid)).data; }
+    function erpSid() { return request.auth.uid + '_' + string(request.auth.token.auth_time); }
+    function erpActive() { return request.auth != null && erpMe().active == true; }
+    // Staff work only on a PC the owner has approved. Owner and accountant can log in anywhere.
+    function erpHere() {
+      return erpActive() && (erpMe().role in ['owner', 'accountant']
+        || get(/databases/$(database)/documents/erp_devices/$(get(/databases/$(database)/documents/erp_sessions/$(erpSid())).data.device)).data.active == true);
+    }
+    function erpOwner() { return erpActive() && erpMe().role == 'owner'; }
+    function erpBuyer() {
+      return erpHere() && (erpMe().role in ['owner', 'manager', 'purchase']
+        || (erpMe().role == 'counter' && erpMe().get('buyUntil', timestamp.value(0)) > request.time));
+    }
+    function erpBooks() { return erpActive() && erpMe().role in ['owner', 'accountant']; }
+    // True only while purchase "id" is being saved in this same write.
+    function erpSaving(id) {
+      return !exists(/databases/$(database)/documents/erp_purchases/$(id))
+        && existsAfter(/databases/$(database)/documents/erp_purchases/$(id));
+    }
+
+    match /erp_users/{uid} {
+      allow get: if request.auth != null && (request.auth.uid == uid || erpHere());
+      allow list: if erpHere();
+      allow create: if erpOwner();
+      allow update: if erpOwner() && (uid != request.auth.uid
+        || (request.resource.data.role == 'owner' && request.resource.data.active == true));
+      allow delete: if false;
+    }
+    // User ID -> login account. Holds no secret; needed before login.
+    match /erp_logins/{name} {
+      allow get: if true;
+      allow list: if false;
+      allow write: if erpOwner();
+    }
+    match /erp_devices/{id} { allow read, write: if erpOwner(); }
+    match /erp_sessions/{sid} {
+      allow get: if request.auth != null && sid == erpSid();
+      allow create: if erpActive() && sid == erpSid()
+        && request.resource.data.keys().hasOnly(['device', 'at'])
+        && get(/databases/$(database)/documents/erp_devices/$(request.resource.data.device)).data.active == true;
+    }
+    // Brands, colours, styles: purchase staff can add, only the owner can rename or remove.
+    match /erp_lists/{id} {
+      allow read: if erpHere();
+      allow create: if erpBuyer();
+      allow update: if erpOwner() || (erpBuyer() && request.resource.data.items.hasAll(resource.data.items));
+    }
+    match /erp_suppliers/{id} {
+      allow read: if erpBuyer() || erpBooks();
+      allow create, update: if erpOwner();
+    }
+    match /erp_drafts/{id} {
+      allow read, delete: if erpBuyer();
+      allow create, update: if erpBuyer() && !exists(/databases/$(database)/documents/erp_purchases/$(id));
+    }
+    // Box count by a second person.
+    match /erp_counts/{id} {
+      allow read: if erpHere();
+      allow create: if erpBuyer() && request.resource.data.status == 'waiting'
+        && request.resource.data.sentBy == erpMe().staffId
+        && !request.resource.data.keys().hasAny(['countedBy', 'pairs', 'counted']);
+      allow update: if erpHere() && resource.data.status == 'waiting'
+        && request.resource.data.status == 'done'
+        && request.resource.data.countedBy == erpMe().staffId
+        && resource.data.sentBy != erpMe().staffId
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'countedBy', 'countedByName', 'countedAt', 'counted', 'pairs']);
+      allow delete: if erpBuyer() && !exists(/databases/$(database)/documents/erp_purchases/$(id));
+    }
+    match /erp_approvals/{id} {
+      allow read: if erpHere();
+      allow create: if erpBuyer() && request.resource.data.status == 'asked';
+      allow update: if erpOwner() || (erpBuyer() && request.resource.data.status == 'asked'
+        && !exists(/databases/$(database)/documents/erp_purchases/$(id)));
+    }
+    match /erp_purchases/{id} {
+      function p() { return request.resource.data; }
+      function counted() {
+        let c = get(/databases/$(database)/documents/erp_counts/$(id)).data;
+        return c.status == 'done' && c.pairs == p().pairs && c.countedBy != erpMe().staffId;
+      }
+      function matches() {
+        return p().pairs == p().paperPairs && math.abs(p().paperTotal - p().calcTotal) <= 1;
+      }
+      function approved() {
+        let a = get(/databases/$(database)/documents/erp_approvals/$(id)).data;
+        return a.status == 'yes' && a.pairs == p().pairs && a.paperPairs == p().paperPairs
+          && a.paperTotal == p().paperTotal && a.calcTotal == p().calcTotal;
+      }
+      allow read: if erpBuyer() || erpBooks();
+      allow create: if erpBuyer() && p().by == erpMe().staffId && p().at == request.time
+        && (erpOwner() || counted()) && (matches() || approved());
+      allow update: if erpOwner();
+      allow delete: if false;
+    }
+    // Purchase prices: purchase staff can add them with a new purchase but can never read them back.
+    match /erp_purchase_costs/{id} {
+      allow read: if erpBooks();
+      allow create: if erpBuyer() && erpSaving(id);
+      allow update: if erpOwner();
+    }
+    match /erp_costs/{code} {
+      allow read: if erpBooks();
+      allow create, update: if erpBuyer() && erpSaving(request.resource.data.lastPurchase);
+    }
+    // Items and stock: change only together with a new purchase that passed the checks above.
+    match /erp_items/{code} {
+      allow read: if erpHere();
+      allow create: if erpBuyer() && erpSaving(request.resource.data.lastPurchase);
+      allow update: if erpOwner() || (erpBuyer() && erpSaving(request.resource.data.lastPurchase));
+    }
+    // One entry per supplier bill number, so the same bill can't be entered twice.
+    match /erp_billkeys/{id} {
+      allow get: if erpBuyer();
+      allow create: if erpBuyer() && erpSaving(request.resource.data.purchase);
+      allow delete: if erpOwner();
+    }
+    match /erp_counters/{id} {
+      allow get: if erpBuyer();
+      allow create: if erpBuyer();
+      allow update: if erpBuyer() && request.resource.data.purchase >= resource.data.purchase
+        && request.resource.data.item >= resource.data.item
+        && request.resource.data.barcode >= resource.data.barcode;
+    }
+    match /erp_photos/{id} {
+      allow get: if erpBuyer() || erpBooks();
+      allow create, update, delete: if erpBuyer() && !exists(/databases/$(database)/documents/erp_purchases/$(id));
+    }
+    // Activity log: everyone can add their own lines, only the owner reads, nobody can change it.
+    match /erp_log/{id} {
+      allow read: if erpOwner();
+      allow create: if erpHere() && request.resource.data.by == erpMe().staffId && request.resource.data.at == request.time;
+    }
+    // ===== SR SHOES SHOP APP: END =====
