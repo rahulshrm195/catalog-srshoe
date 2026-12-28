@@ -23,6 +23,12 @@
         && existsAfter(/databases/$(database)/documents/erp_purchases/$(id));
     }
 
+    // And only for the items listed in that purchase.
+    function erpBuying(code) {
+      let id = request.resource.data.lastPurchase;
+      return erpSaving(id) && code in getAfter(/databases/$(database)/documents/erp_purchases/$(id)).data.codes;
+    }
+
     match /erp_users/{uid} {
       allow get: if request.auth != null && (request.auth.uid == uid || erpHere());
       allow list: if erpHere();
@@ -63,6 +69,7 @@
       allow read: if erpHere();
       allow create: if erpBuyer() && request.resource.data.status == 'waiting'
         && request.resource.data.sentBy == erpMe().staffId
+        && request.resource.data.rev is string
         && !request.resource.data.keys().hasAny(['countedBy', 'pairs', 'counted']);
       allow update: if erpHere() && resource.data.status == 'waiting'
         && request.resource.data.status == 'done'
@@ -73,27 +80,41 @@
       allow delete: if erpBuyer() && !exists(/databases/$(database)/documents/erp_purchases/$(id));
     }
     match /erp_approvals/{id} {
-      allow read: if erpHere();
-      allow create: if erpBuyer() && request.resource.data.status == 'asked';
-      allow update: if erpOwner() || (erpBuyer() && request.resource.data.status == 'asked'
+      allow read: if erpBuyer();
+      allow create: if erpOwner() || (erpBuyer() && request.resource.data.status == 'asked' && !('okRev' in request.resource.data));
+      // okRev is the exact entry the owner saw and said yes to. Only the owner can set it.
+      allow update: if erpOwner() || (erpBuyer() && request.resource.data.status == 'asked' && !('okRev' in request.resource.data)
         && !exists(/databases/$(database)/documents/erp_purchases/$(id)));
     }
     match /erp_purchases/{id} {
       function p() { return request.resource.data; }
       function counted() {
         let c = get(/databases/$(database)/documents/erp_counts/$(id)).data;
-        return c.status == 'done' && c.pairs == p().pairs && c.countedBy != erpMe().staffId;
+        return c.status == 'done' && c.rev == p().goodsRev && c.pairs == p().pairs && c.countedBy != erpMe().staffId;
       }
       function matches() {
         return p().pairs == p().paperPairs && math.abs(p().paperTotal - p().calcTotal) <= 1;
       }
       function approved() {
         let a = get(/databases/$(database)/documents/erp_approvals/$(id)).data;
-        return a.status == 'yes' && a.pairs == p().pairs && a.paperPairs == p().paperPairs
+        return a.status == 'yes' && a.okRev == p().billRev && a.pairs == p().pairs && a.paperPairs == p().paperPairs
           && a.paperTotal == p().paperTotal && a.calcTotal == p().calcTotal;
+      }
+      // Supplier + financial year + bill number, rebuilt here so the app can't send a different key.
+      function billKey() {
+        let d = p().billDate.split('-');
+        return p().supplierId + '_' + string(int(d[0]) - (int(d[1]) < 4 ? 1 : 0)) + '_' + p().billNo.lower().replace('[^a-z0-9]', '');
+      }
+      // The bill number entry, the costs and the activity line must be saved in this same write.
+      function complete() {
+        return p().billKey == billKey()
+          && getAfter(/databases/$(database)/documents/erp_billkeys/$(p().billKey)).data.purchase == id
+          && existsAfter(/databases/$(database)/documents/erp_purchase_costs/$(id))
+          && existsAfter(/databases/$(database)/documents/erp_log/$('p_' + id));
       }
       allow read: if erpBuyer() || erpBooks();
       allow create: if erpBuyer() && p().by == erpMe().staffId && p().at == request.time
+        && p().pairs is int && p().pairs > 0 && p().paperTotal > 0 && p().calcTotal > 0 && complete()
         && (erpOwner() || counted()) && (matches() || approved());
       allow update: if erpOwner();
       allow delete: if false;
@@ -106,13 +127,18 @@
     }
     match /erp_costs/{code} {
       allow read: if erpBooks();
-      allow create, update: if erpBuyer() && erpSaving(request.resource.data.lastPurchase);
+      allow create, update: if erpBuyer() && erpBuying(code);
     }
     // Items and stock: change only together with a new purchase that passed the checks above.
     match /erp_items/{code} {
       allow read: if erpHere();
-      allow create: if erpBuyer() && erpSaving(request.resource.data.lastPurchase);
-      allow update: if erpOwner() || (erpBuyer() && erpSaving(request.resource.data.lastPurchase));
+      allow create: if erpBuyer() && erpBuying(code);
+      allow update: if erpOwner() || (erpBuyer() && erpBuying(code));
+    }
+    // Brand + article + colour -> item code, so two people can't create the same item twice.
+    match /erp_itemkeys/{key} {
+      allow get: if erpBuyer();
+      allow create: if erpBuyer() && erpSaving(request.resource.data.purchase);
     }
     // One entry per supplier bill number, so the same bill can't be entered twice.
     match /erp_billkeys/{id} {

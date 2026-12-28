@@ -2,6 +2,9 @@
 (function(root){
 const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
 const num = v => { const n = parseFloat(String(v ?? '').replace(/[,₹\s]/g, '')); return isFinite(n) ? n : 0; };
+/* A clean amount: digits with up to 2 decimals. Blank is fine here; minus signs and stray letters are not. */
+const okNum = v => /^(\d+(\.\d{0,2})?|\.\d{1,2})?$/.test(String(v ?? '').replace(/[,₹\s]/g, ''));
+const whole = v => /^\d*$/.test(String(v ?? '').trim());
 const money = n => '₹' + (Math.round(n * 100) / 100).toLocaleString('en-IN', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
 const range = (a, b, s = '') => Array.from({ length: b - a + 1 }, (_, i) => (a + i) + s);
 
@@ -25,6 +28,23 @@ const CATEGORIES = ['Chappals','Sandals','Sliders','Slippers','Sports Shoes','Sn
 
 const SHORT = { blk:'Black', bk:'Black', wht:'White', wh:'White', gry:'Grey', gy:'Grey', gray:'Grey', brn:'Brown', br:'Brown', nvy:'Navy', blu:'Blue', grn:'Green', gn:'Green', rd:'Red', mlt:'Multi', golden:'Gold', multicolour:'Multi', multicolor:'Multi' };
 const key = s => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const ident = s => key(s) || encodeURIComponent(String(s ?? '').trim().toLowerCase());
+/* What makes two entries the same item: brand, article, who it is for, colours. */
+const itemKey = (a, colours) => 'k_' + [a.type === 'Footwear' ? '' : ident(a.type), ident(a.brand), ident(a.article), ident(a.gender), (colours || []).map(ident).join('-')].join('_');
+/* Suppliers restart bill numbers every April, so a number is unique per supplier per financial year. The rules rebuild this same key. */
+const billYear = d => +d.slice(0, 4) - (+d.slice(5, 7) < 4 ? 1 : 0);
+const billKey = (supplier, no, date, shift = 0) => supplier + '_' + (billYear(date) + shift) + '_' + key(no);
+function hash(s){ // cyrb53
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++){ const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}
+/* Fingerprints. A box count belongs to exactly these goods, an owner's approval to exactly this whole entry. The salt keeps a counter from working quantities out. */
+const goodsOf = d => (d.articles || []).map(a => [a.type, a.article, a.brand, a.gender, (a.rows || []).map(w => [w.rid, w.code || '', w.colours || [], num(w.mrp), Object.entries(w.q || {}).filter(x => num(x[1])).map(([s, q]) => s + ':' + num(q)).sort()])]);
+const goodsRev = d => hash(JSON.stringify([d.salt, goodsOf(d)]));
+const billRev = d => hash(JSON.stringify([d.salt, goodsOf(d), d.supplierId, d.billNo, d.billDate, d.recDate, num(d.paperPairs), num(d.paperTotal), num(d.freight), num(d.disc), d.discType, d.pay ? [d.pay.status, num(d.pay.amount), d.pay.mode, d.pay.ref] : [],
+  (d.articles || []).map(a => [a.category, a.style, a.sizes, a.rack, num(a.gst), !!a.incl, num(a.disc), (a.rows || []).map(w => [num(w.rate), num(w.sell)])])]));
 function distance(a, b){
   let p = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++){ const c = [i]; for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j-1] + 1, p[j-1] + (a[i-1] !== b[j-1])); p = c; }
@@ -71,7 +91,10 @@ function problems(d, today){
   if (!key(d.billNo)) out.push('Type the supplier bill number');
   if (!d.billDate) out.push('Pick the bill date'); else if (d.billDate > today) out.push('Bill date can’t be in the future');
   if (!d.recDate) out.push('Pick the received date'); else if (d.recDate > today) out.push('Received date can’t be in the future');
-  if (!num(d.paperPairs)) out.push('Type the pairs on the bill');
+  const amount = (v, name) => { if (!okNum(v)) out.push(name + ': type only a number, for example 1299 or 1299.50'); };
+  amount(d.paperTotal, 'Total on the paper bill'); amount(d.freight, 'Freight'); amount(d.disc, 'Bill discount'); if (d.pay && d.pay.status === 'Part paid') amount(d.pay.amount, 'Amount paid');
+  if (!whole(d.paperPairs)) out.push('Pairs on the bill must be a whole number');
+  else if (!num(d.paperPairs)) out.push('Type the pairs on the bill');
   if (!num(d.paperTotal)) out.push('Type the total on the paper bill');
   if (!(d.articles || []).length) out.push('Add at least one article');
   (d.articles || []).forEach((a, i) => {
@@ -82,12 +105,15 @@ function problems(d, today){
       if (!a.category) out.push(n + ': pick the category');
       if (a.type === 'Footwear' && !a.gender) out.push(n + ': pick who it is for');
     }
-    if (num(a.disc) < 0 || num(a.disc) >= 100) out.push(n + ': check the discount %');
+    amount(a.disc, n + ', discount'); amount(a.gst, n + ', GST');
+    if (num(a.disc) < 0 || num(a.disc) >= 100) out.push(n + ': discount must be below 100%');
+    if (num(a.gst) > 40) out.push(n + ': check the GST %');
     if (!(a.rows || []).length) out.push(n + ': add a colour row');
     (a.rows || []).forEach((w, j) => {
       const r = n + ', row ' + (j + 1), cost = c.rows.find(x => x.rid === w.rid);
       if (Object.values(w.q || {}).some(q => String(q).trim() && !/^\d+$/.test(String(q).trim()))) out.push(r + ': quantities must be whole numbers');
       if (!qtyOf(w)) out.push(r + ': type the quantity');
+      amount(w.rate, r + ', bill rate'); if (!bag){ amount(w.mrp, r + ', MRP'); amount(w.sell, r + ', selling price'); }
       if (!num(w.rate)) out.push(r + ': type the bill rate');
       if (bag) return;
       if (a.type === 'Footwear' && !(w.colours || []).length) out.push(r + ': pick the colour');
@@ -98,7 +124,7 @@ function problems(d, today){
       if (seen.has(k)) out.push(r + ': same colour and MRP is already in the row above'); seen.add(k);
     });
   });
-  if (num(d.disc) < 0 || c.off > c.goods) out.push('Check the bill discount');
+  if (d.discType === '%' ? num(d.disc) >= 100 : num(d.disc) > 0 && num(d.disc) >= c.goods) out.push('Bill discount can’t be as much as the goods or more');
   if (!d.pay || !d.pay.status) out.push('Pick the payment: unpaid, part paid or paid');
   else if (d.pay.status !== 'Unpaid'){
     if (!d.pay.mode) out.push('Pick how it was paid');
@@ -143,6 +169,6 @@ function addToBatches(batches, row, nextBarcode, info){
   });
   return { batches: out, moves };
 }
-const api = { r2, num, money, SIZE_LISTS, SIZE_FOR, SIZE_SETS, GENDERS, TYPES, LISTS, CATEGORIES, key, match, tidy, qtyOf, unitCost, calc, colourKey, problems, warnings, shortName, code128, barcodeSvg, addToBatches };
+const api = { r2, num, okNum, ident, itemKey, billKey, goodsRev, billRev, money, SIZE_LISTS, SIZE_FOR, SIZE_SETS, GENDERS, TYPES, LISTS, CATEGORIES, key, match, tidy, qtyOf, unitCost, calc, colourKey, problems, warnings, shortName, code128, barcodeSvg, addToBatches };
 if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(this);

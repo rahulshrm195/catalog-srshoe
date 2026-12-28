@@ -1,5 +1,5 @@
 /* SR Shoes shop app. Step 1: staff logins and purchase entry. The database rules in firestore-shop.rules do the real protecting. */
-const VERSION = '0.1.1';
+const VERSION = '0.2.0';
 firebase.initializeApp({ apiKey: 'AIzaSyBtt5-5BfxTLUxjGWwS1kSGxY6d6heF0ng', authDomain: 'sr-shoes.firebaseapp.com', projectId: 'sr-shoes', messagingSenderId: '80079081348', appId: '1:80079081348:web:508c19766d6bdf5fbf57d1' });
 const LOCAL = location.hostname === 'localhost'; // tests only: a local copy of the database, never the real one
 const auth = firebase.auth(), db = firebase.firestore();
@@ -8,7 +8,7 @@ const C = Core, FV = firebase.firestore.FieldValue, col = n => db.collection('er
 const $ = (s, e = document) => e.querySelector(s), $$ = (s, e = document) => [...e.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const app = $('#app'), dlg = $('#dlg');
-const store = { get(k, d){ try { return JSON.parse(localStorage.getItem('shop.' + k)) ?? d; } catch { return d; } }, set(k, v){ localStorage.setItem('shop.' + k, JSON.stringify(v)); }, del(k){ localStorage.removeItem('shop.' + k); } };
+const store = { get(k, d){ try { return JSON.parse(localStorage.getItem('shop.' + k)) ?? d; } catch { return d; } }, set(k, v){ localStorage.setItem('shop.' + k, JSON.stringify(v)); } };
 const today = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10); // India date
 const when = t => t && t.toDate ? t.toDate().toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
 const nice = d => d ? new Date(d + 'T00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
@@ -20,7 +20,8 @@ let counts = [], approvals = [], D = null;
 
 function toast(t, bad){ const e = $('#toast'); e.textContent = t; e.className = 'on' + (bad ? ' b' : ''); clearTimeout(toast.t); toast.t = setTimeout(() => e.className = '', bad ? 6000 : 3000); }
 const why = e => ({ 'permission-denied': 'Not allowed for this login', 'unavailable': 'No internet. Try again', 'auth/network-request-failed': 'No internet. Try again', 'auth/invalid-credential': 'Wrong PIN or password', 'auth/invalid-login-credentials': 'Wrong PIN or password', 'auth/wrong-password': 'Wrong PIN or password', 'auth/user-not-found': 'Wrong PIN or password', 'auth/too-many-requests': 'Too many wrong tries. Wait a few minutes', 'auth/operation-not-allowed': 'Email/Password sign-in is not switched on in Firebase yet' }[e.code] || e.message);
-async function busy(btn, fn){ if (btn) btn.disabled = true; try { return await fn(); } catch (e){ console.error(e); toast(why(e), true); } finally { if (btn) btn.disabled = false; } }
+const pending = new Set(); // saves still on their way; Lock waits for them
+async function busy(btn, fn){ if (btn) btn.disabled = true; const job = (async () => fn())(); pending.add(job); try { return await job; } catch (e){ console.error(e); toast(why(e), true); } finally { pending.delete(job); if (btn) btn.disabled = false; } }
 function ask(html, onOpen){ // resolves with the value of the button pressed, or null
   return new Promise(done => { dlg.innerHTML = `<form method="dialog">${html}</form>`; dlg.returnValue = ''; dlg.onclose = () => { done(dlg.returnValue || null); dlg.innerHTML = ''; }; dlg.showModal(); if (onOpen) onOpen(dlg); });
 }
@@ -56,7 +57,7 @@ function loginScreen(err){
   };
   draw();
 }
-function stop(){ subs.forEach(f => f()); subs = []; me = null; items = null; D = null; counts = []; approvals = []; suppliers = []; }
+function stop(){ leave(); catalog = null; subs.forEach(f => f()); subs = []; me = null; items = null; D = null; counts = []; approvals = []; suppliers = []; }
 auth.onAuthStateChanged(async u => {
   stop(); if (!u) return loginScreen(loginScreen.msg && [loginScreen.msg, loginScreen.msg = ''][0]);
   app.innerHTML = '<p class="muted center">Opening…</p>';
@@ -86,7 +87,7 @@ function notSetUp(u){
 }
 /* Shop PC locks after 2 minutes without use. The entry being typed is kept. */
 let last = Date.now(); ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(e => addEventListener(e, () => last = Date.now(), { passive: true }));
-setInterval(() => { if (me && store.get('device') && Date.now() - last > (window.LOCK_MS || 120000)){ loginScreen.msg = 'Locked after 2 minutes without use'; auth.signOut(); } }, 1000);
+setInterval(() => { if (me && store.get('device') && Date.now() - last > (window.LOCK_MS || 120000)){ last = Date.now(); loginScreen.msg = 'Locked after 2 minutes without use'; lock(); } }, 1000);
 
 /* ---------- start and home ---------- */
 const listen = (q, fn) => subs.push(q.onSnapshot(fn, e => console.warn('listen', e.code)));
@@ -94,7 +95,7 @@ async function start(){
   const jobs = [col('users').get().then(s => { people = {}; s.forEach(d => people[d.id] = { uid: d.id, ...d.data() }); }), col('lists').get().then(s => { lists = JSON.parse(JSON.stringify(C.LISTS)); s.forEach(d => lists[d.id] = d.data().items); })];
   if (can.buy() || can.books()) jobs.push(loadSuppliers());
   await Promise.all(jobs);
-  const redraw = () => { if (view === 'home') home(); header(); };
+  const redraw = () => { if (['home', 'counting', 'approvals'].includes(view)) VIEWS[view](); header(); };
   if (me.role !== 'accountant') listen(col('counts').where('status', '==', 'waiting'), s => { counts = s.docs.map(d => ({ id: d.id, ...d.data() })); redraw(); });
   if (can.owner()) listen(col('approvals').where('status', '==', 'asked'), s => { approvals = s.docs.map(d => ({ id: d.id, ...d.data() })); redraw(); });
   header(); go('home');
@@ -103,11 +104,12 @@ const loadSuppliers = () => col('suppliers').get().then(s => { suppliers = s.doc
 function header(){
   const h = $('#top'); if (!me) return; h.classList.remove('hidden');
   h.innerHTML = `<b>SR Shoes</b><button class="link" id="hm">Home</button><span class="sp"></span><span class="small">${esc(me.name)} · ${ROLE[me.role]}</span><button id="lk">Lock</button>`;
-  $('#hm').onclick = () => go('home'); $('#lk').onclick = () => auth.signOut();
+  $('#hm').onclick = () => go('home'); $('#lk').onclick = lock;
 }
 let view = 'home';
 const VIEWS = {};
-function go(v, arg){ view = v; scrollTo(0, 0); $('#print').innerHTML = ''; return busy(null, async () => VIEWS[v](arg)); }
+let viewSubs = []; const leave = () => { viewSubs.forEach(f => f()); viewSubs = []; };
+function go(v, arg){ flush(); leave(); view = v; scrollTo(0, 0); $('#print').innerHTML = ''; return busy(null, async () => VIEWS[v](arg)); }
 const myCounts = () => counts.filter(c => c.sentBy !== me.staffId);
 function home(){
   const t = (v, name, text, n) => `<button class="tile" data-go="${v}"><b>${name}${n ? `<span class="badge">${n}</span>` : ''}</b><span>${text}</span></button>`;
@@ -196,16 +198,18 @@ async function supplierForm(s){
 /* ---------- items ---------- */
 async function loadItems(force){ if (!items || force){ const s = await col('items').get(); items = {}; s.forEach(d => items[d.id] = { code: d.id, ...d.data() }); } return items; }
 const readable = s => String(s).replace(/_/g, ' ');
-/* The published catalog list: a few documents hold every item in stock. Read only. */
+/* The published catalog list: a few documents hold every item in stock. Read only. Loaded again when a newer one is published. */
+let catalogT;
 async function loadCatalog(){
-  if (catalog) return catalog; const c = db.collection('catalog_products'); catalog = [];
+  const c = db.collection('catalog_products');
   try {
+    const m = await c.doc('__snapshot_meta').get(), t = m.exists ? m.data().t : 0; if (catalog && t === catalogT) return catalog; catalog = [];
     const set = await c.doc('__settings').get(); if (set.exists && set.data().categories) categories = [...set.data().categories, 'Other'].filter((x, i, a) => a.indexOf(x) === i);
     // Every part must be from the same publish; if someone publishes while we read, read again.
     for (let n = 0; ; n++){
       const a = await c.doc('__snapshot_0').get(); if (!a.exists) return catalog;
       const all = [a, ...await Promise.all(Array.from({ length: a.data().of - 1 }, (_, i) => c.doc('__snapshot_' + (i + 1)).get()))];
-      if (all.every(d => d.exists && d.data().t === a.data().t)){ catalog = JSON.parse(all.map(d => d.data().data).join('')); break; }
+      if (all.every(d => d.exists && d.data().t === a.data().t)){ catalog = JSON.parse(all.map(d => d.data().data).join('')); catalogT = a.data().t; break; }
       if (n === 2) throw new Error('catalog changed while loading');
       await new Promise(r => setTimeout(r, 1000));
     }
@@ -227,19 +231,25 @@ VIEWS.stock = async () => {
 };
 
 /* ---------- purchases list ---------- */
+const PAGE = 50;
 VIEWS.purchases = async () => {
-  const buy = can.buy();
-  const [ps, ds, cs, as] = await Promise.all([col('purchases').orderBy('at', 'desc').limit(50).get(), buy ? col('drafts').get() : { docs: [] }, buy ? col('counts').get() : { docs: [] }, buy ? col('approvals').get() : { docs: [] }]);
-  const cm = Object.fromEntries(cs.docs.map(d => [d.id, d.data()])), am = Object.fromEntries(as.docs.map(d => [d.id, d.data()]));
-  const local = store.get('entry.' + me.staffId);
-  const state = d => { const c = cm[d.id], a = am[d.id]; return a && a.status === 'asked' ? '<span class="tag w">Waiting for owner</span>' : a && a.status === 'no' ? '<span class="tag b">Owner said no</span>' : a && a.status === 'yes' ? '<span class="tag">Owner approved</span>' : !c ? '<span class="tag w">Draft</span>' : c.status === 'waiting' ? '<span class="tag w">Boxes being counted</span>' : '<span class="tag">Counted</span>'; };
+  const buy = can.buy(), first = col('purchases').orderBy('at', 'desc');
+  const [ps, ds] = await Promise.all([first.limit(PAGE).get(), buy ? col('drafts').get() : { docs: [] }]);
+  const st = await Promise.all(ds.docs.map(d => Promise.all([col('counts').doc(d.id).get(), col('approvals').doc(d.id).get()])));
+  const state = i => { const c = st[i][0].data(), a = st[i][1].data(), x = ds.docs[i].data().d, rev = C.billRev(x), cr = C.goodsRev(x); return a && a.rev === rev && a.status === 'asked' ? '<span class="tag w">Waiting for owner</span>' : a && a.rev === rev && a.status === 'no' ? '<span class="tag b">Owner said no</span>' : a && a.okRev === rev ? '<span class="tag">Owner approved</span>' : !c ? '<span class="tag w">Draft</span>' : c.rev !== cr ? '<span class="tag b">Changed, count again</span>' : c.status === 'waiting' ? '<span class="tag w">Boxes being counted</span>' : '<span class="tag">Counted</span>'; };
   app.innerHTML = `<div class="row"><h1>Purchases</h1><span style="flex:1"></span>${buy ? '<button class="main" id="new">New purchase</button>' : ''}</div>
-    ${local && !ds.docs.some(d => d.id === local.id) ? `<div class="box">An entry was not finished: ${esc(local.supplierName || 'no supplier yet')} ${esc(local.billNo)} <button class="link" id="cont">Continue</button><button class="link danger" id="drop">Delete</button></div>` : ''}
-    ${ds.docs.length ? `<div class="card scroll"><h2>Not finished</h2><table>${ds.docs.map(d => { const x = { id: d.id, ...d.data().d }; return `<tr><td>${esc(x.supplierName || '–')}</td><td>Bill ${esc(x.billNo)}</td><td>${esc(d.data().byName)}</td><td>${state(x)}</td><td class="right"><button class="link" data-op="${d.id}">Open</button></td></tr>`; }).join('')}</table></div>` : ''}
-    <div class="card scroll"><h2>Saved</h2>${ps.docs.length ? `<table><tr><th>No.</th><th>Supplier</th><th>Bill</th><th>Date</th><th class="right">Pairs</th><th class="right">Total</th><th>Payment</th><th>By</th><th></th></tr>${ps.docs.map(d => { const p = d.data(); return `<tr><td>${esc(p.no)}</td><td>${esc(p.supplierName)}</td><td>${esc(p.billNo)}</td><td>${nice(p.billDate)}</td><td class="right">${p.pairs}</td><td class="right">${C.money(p.paperTotal)}</td><td>${esc(p.pay.status)}</td><td>${esc(p.byName)}</td><td class="right"><button class="link" data-go="purchase" data-arg="${d.id}">Open</button></td></tr>`; }).join('')}</table>` : '<p class="muted">No purchases saved yet.</p>'}</div>`;
-  if ($('#new')) $('#new').onclick = async () => { if (local && !ds.docs.some(d => d.id === local.id) && !await sure('The unfinished entry will be deleted. Start a new one?', 'Start new')) return; D = blank(); keep(); go('entry'); };
-  if ($('#cont')) $('#cont').onclick = () => { D = local; go('entry'); };
-  if ($('#drop')) $('#drop').onclick = async () => { if (await sure('Delete the unfinished entry?', 'Delete')){ store.del('entry.' + me.staffId); go('purchases'); } };
+    ${ds.docs.length ? `<div class="card scroll"><h2>Not finished</h2><table>${ds.docs.map((d, i) => { const x = d.data().d; return `<tr><td>${esc(x.supplierName || '–')}</td><td>Bill ${esc(x.billNo)}</td><td>${esc(d.data().byName)}</td><td>${state(i)}</td><td class="right"><button class="link" data-op="${d.id}">Open</button></td></tr>`; }).join('')}</table></div>` : ''}
+    <div class="card scroll"><h2>Saved</h2><form id="pf" class="row" style="margin-bottom:10px"><select id="fs" style="width:220px" aria-label="Supplier"><option value="">All suppliers</option>${suppliers.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select><input id="fb" placeholder="Supplier bill no." style="width:170px"><button>Find</button></form><div id="pl"></div></div>`;
+  let list = ps.docs, more = ps.docs.length === PAGE;
+  const draw = () => { $('#pl').innerHTML = list.length ? `<table><tr><th>No.</th><th>Supplier</th><th>Bill</th><th>Date</th><th class="right">Pairs</th><th class="right">Total</th><th>Payment</th><th>By</th><th></th></tr>${list.map(d => { const p = d.data(); return `<tr><td>${esc(p.no)}</td><td>${esc(p.supplierName)}</td><td>${esc(p.billNo)}</td><td>${nice(p.billDate)}</td><td class="right">${p.pairs}</td><td class="right">${C.money(p.paperTotal)}</td><td>${esc(p.pay.status)}</td><td>${esc(p.byName)}</td><td class="right"><button class="link" data-go="purchase" data-arg="${d.id}">Open</button></td></tr>`; }).join('')}</table>${more ? '<button id="older" style="margin-top:10px">Show older</button>' : ''}` : '<p class="muted">No purchases found.</p>';
+    if ($('#older')) $('#older').onclick = e => busy(e.target, async () => { const n = await first.startAfter(list[list.length - 1]).limit(PAGE).get(); list = [...list, ...n.docs]; more = n.docs.length === PAGE; draw(); }); };
+  draw();
+  $('#pf').onsubmit = e => { e.preventDefault(); const sup = $('#fs').value, no = C.key($('#fb').value);
+    busy($('button', e.target), async () => {
+      if (!sup && !no){ list = ps.docs; more = ps.docs.length === PAGE; return draw(); }
+      const r = await (no ? col('purchases').where('billNoKey', '==', no) : col('purchases').where('supplierId', '==', sup)).get();
+      list = r.docs.filter(d => !sup || d.data().supplierId === sup).sort((a, b) => b.data().at.toMillis() - a.data().at.toMillis()); more = false; draw(); }); };
+  if ($('#new')) $('#new').onclick = () => { D = blank(); go('entry'); };
   $$('[data-op]').forEach(b => b.onclick = () => { D = { ...ds.docs.find(d => d.id === b.dataset.op).data().d, id: b.dataset.op }; go('entry'); });
 };
 VIEWS.purchase = async id => {
@@ -256,22 +266,28 @@ VIEWS.purchase = async id => {
 /* ---------- purchase entry ---------- */
 const blankRow = () => ({ rid: rid(), colours: [], mrp: '', rate: '', sell: '', q: {} });
 const blankArt = () => ({ aid: rid(), type: 'Footwear', article: '', brand: '', category: '', style: '', gender: '', sizes: '', rack: '', gst: '', incl: false, disc: '', img: '', rows: [blankRow()] });
-const blank = () => ({ id: rid(), supplierId: '', supplierName: '', billNo: '', billDate: '', recDate: today(), paperPairs: '', paperTotal: '', freight: '', disc: '', discType: '₹', pay: { status: '', amount: '', mode: '', ref: '' }, photo: '', articles: [blankArt()] });
-let kt; const keep = () => { clearTimeout(kt); const d = D, id = me.staffId; kt = setTimeout(() => { try { store.set('entry.' + id, { ...d, photo: '' }); } catch (e){ console.warn(e); } }, 250); };
+const blank = () => ({ id: rid() + rid(), salt: rid() + rid(), supplierId: '', supplierName: '', billNo: '', billDate: '', recDate: today(), paperPairs: '', paperTotal: '', freight: '', disc: '', discType: '₹', pay: { status: '', amount: '', mode: '', ref: '' }, photo: false, articles: [blankArt()] });
+/* The entry saves itself to the locked database, never on the PC: it holds purchase rates. */
+let kt = 0; const saveNote = t => { if ($('#sv')) $('#sv').textContent = t; };
+const keep = () => { clearTimeout(kt); saveNote('Saving…'); kt = setTimeout(flush, window.SAVE_MS || 2000); };
+async function flush(){ if (!kt || !D) return; clearTimeout(kt); kt = 0; try { await saveDraft(); if (!kt) saveNote('Saved'); } catch (e){ console.warn('autosave', e.code); saveNote('Not saved: ' + why(e)); } }
+async function lock(){ await Promise.race([Promise.allSettled([flush(), ...pending]), new Promise(r => setTimeout(r, 5000))]); auth.signOut(); }
+document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+addEventListener('beforeunload', e => { if (kt){ flush(); e.preventDefault(); } });
 const opt = (L, v, empty = 'Pick') => `<option value="">${empty}</option>` + L.map(x => `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('');
 let E = { count: null, appr: null };
 VIEWS.entry = async () => {
   await Promise.all([loadCatalog(), loadItems()]);
   const [c, a] = await Promise.all([col('counts').where(firebase.firestore.FieldPath.documentId(), '==', D.id).get(), col('approvals').where(firebase.firestore.FieldPath.documentId(), '==', D.id).get()]);
   E = { count: c.docs[0] ? c.docs[0].data() : null, appr: a.docs[0] ? a.docs[0].data() : null };
-  const id = D.id;
-  subs.push(col('counts').doc(id).onSnapshot(s => { if (view === 'entry' && D && D.id === id){ E.count = s.exists ? s.data() : null; totals(); } }, () => {}));
-  subs.push(col('approvals').doc(id).onSnapshot(s => { if (view === 'entry' && D && D.id === id){ E.appr = s.exists ? s.data() : null; totals(); } }, () => {}));
+  const id = D.id; if (view !== 'entry') return;
+  viewSubs.push(col('counts').doc(id).onSnapshot(s => { if (view === 'entry' && D && D.id === id){ E.count = s.exists ? s.data() : null; totals(); } }, () => {}));
+  viewSubs.push(col('approvals').doc(id).onSnapshot(s => { if (view === 'entry' && D && D.id === id){ E.appr = s.exists ? s.data() : null; totals(); } }, () => {}));
   drawEntry();
 };
 function drawEntry(){
   const d = D, f = (k, label, extra = '') => `<label>${label}<input data-d="${k}" value="${esc(d[k])}" ${extra}></label>`;
-  app.innerHTML = `<div class="row"><h1>Purchase entry</h1><span style="flex:1"></span><span class="muted small">Saved on this PC while you type</span></div>
+  app.innerHTML = `<div class="row"><h1>Purchase entry</h1><span style="flex:1"></span><span class="muted small" id="sv">Saves by itself while you type</span></div>${catalog ? '' : '<div class="box">The catalog list could not be loaded, so old articles may not show in the search. Go Home and open the entry again before adding a new article.</div>'}
   <datalist id="l-brands">${lists.brands.map(x => `<option value="${esc(x)}">`).join('')}</datalist><datalist id="l-styles">${lists.styles.map(x => `<option value="${esc(x)}">`).join('')}</datalist><datalist id="l-racks">${lists.racks.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
   <div class="card"><h2>1. Bill details</h2><div class="grid">
     <label>Supplier<select data-d="supplierId"><option value="">Pick</option>${suppliers.map(s => `<option value="${s.id}" ${s.id === d.supplierId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
@@ -290,10 +306,10 @@ function drawEntry(){
 const sizesOf = a => C.SIZE_LISTS[a.sizes] || C.SIZE_LISTS[C.SIZE_FOR[a.gender]] || [];
 const sizeName = a => a.sizes || (a.type === 'Footwear' ? C.SIZE_FOR[a.gender] || '' : '');
 function artHtml(a, i){
-  const bag = a.type === 'Carry bags', sz = sizesOf(a), sets = C.SIZE_SETS[sizeName(a)], w = (k, l, x = '') => `<label>${l}<input data-a="${k}" value="${esc(a[k])}" ${x}></label>`, s = (k, l, L, e) => `<label>${l}<select data-a="${k}">${opt(L, a[k], e)}</select></label>`;
-  return `<div class="card" data-aid="${a.aid}"><div class="row"><h2>Article ${i + 1}</h2><span style="flex:1"></span>${D.articles.length > 1 ? '<button class="link danger" data-do="delart">Remove article</button>' : ''}</div>
-  <div class="grid"><label>Item type<select data-a="type">${C.TYPES.map(t => `<option ${t === a.type ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-  ${bag ? '' : `<label>Article no. or name<input data-a="article" value="${esc(a.article)}" autocomplete="off"></label><label>Brand<input data-a="brand" list="l-brands" value="${esc(a.brand)}"></label>${s('category', 'Category', categories)}${a.type === 'Footwear' ? `<label>Style<input data-a="style" list="l-styles" value="${esc(a.style)}"></label>${s('gender', 'For', C.GENDERS)}` : ''}<label>Size list<select data-a="sizes">${opt(Object.keys(C.SIZE_LISTS).filter(x => x !== 'Carry bag'), sizeName(a))}</select></label><label>Rack<input data-a="rack" list="l-racks" value="${esc(a.rack)}"></label>`}
+  const lk = a.lock || {}, dis = k => lk[k] ? 'disabled' : '', bag = a.type === 'Carry bags', sz = sizesOf(a), sets = C.SIZE_SETS[sizeName(a)], w = (k, l, x = '') => `<label>${l}<input data-a="${k}" value="${esc(a[k])}" ${x}></label>`, s = (k, l, L, e) => `<label>${l}<select data-a="${k}" ${dis(k)}>${opt(L, a[k], e)}</select></label>`;
+  return `<div class="card" data-aid="${a.aid}"><div class="row"><h2>Article ${i + 1}</h2>${lk.article ? '<span class="tag">Already in the shop</span><button class="link" data-do="unlock">Not this article?</button>' : ''}<span style="flex:1"></span>${D.articles.length > 1 ? '<button class="link danger" data-do="delart">Remove article</button>' : ''}</div>
+  <div class="grid"><label>Item type<select data-a="type" ${dis('article')}>${C.TYPES.map(t => `<option ${t === a.type ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+  ${bag ? '' : `<label>Article no. or name<input data-a="article" value="${esc(a.article)}" autocomplete="off" ${dis('article')}></label><label>Brand<input data-a="brand" list="l-brands" value="${esc(a.brand)}" ${dis('brand')}></label>${s('category', 'Category', categories)}${a.type === 'Footwear' ? `<label>Style<input data-a="style" list="l-styles" value="${esc(a.style)}"></label>${s('gender', 'For', C.GENDERS)}` : ''}<label>Size list<select data-a="sizes">${opt(Object.keys(C.SIZE_LISTS).filter(x => x !== 'Carry bag'), sizeName(a))}</select></label><label>Rack<input data-a="rack" list="l-racks" value="${esc(a.rack)}"></label>`}
   ${w('disc', 'Discount % on bill rate', 'inputmode="decimal"')}${w('gst', 'GST %', 'inputmode="decimal"')}<label>Rates on the bill are<select data-a="incl"><option value="">before GST</option><option value="1" ${a.incl ? 'selected' : ''}>includes GST</option></select></label></div><div class="res hidden" data-res></div>
   ${sz.length ? `<div class="scroll" style="margin-top:12px"><table class="g"><tr>${bag ? '' : '<th>Colour</th><th>MRP ₹</th>'}<th>Bill rate ₹</th>${bag ? '' : '<th>Sell at ₹</th>'}${sz.map(x => `<th class="c">${esc(x)}</th>`).join('')}<th class="right">Pairs</th><th class="right">Cost ₹</th><th></th></tr>
   ${a.rows.map(r => `<tr data-rid="${r.rid}">${bag ? '' : `<td><button class="cbtn" data-do="colour">${r.colours.length ? esc(r.colours.join(' / ')) : a.type === 'Footwear' ? 'Pick colour' : 'Colour (optional)'}${r.code ? `<br><span class="muted small">${esc(r.code)}</span>` : ''}</button></td><td class="n"><input data-r="mrp" value="${esc(r.mrp)}" inputmode="decimal"></td>`}<td class="n"><input data-r="rate" value="${esc(r.rate)}" inputmode="decimal"></td>${bag ? '' : `<td class="n"><input data-r="sell" value="${esc(r.sell)}" inputmode="decimal"></td>`}
@@ -308,82 +324,100 @@ function totals(){
   c.rows.forEach(r => { const t = $(`[data-rid="${r.rid}"]`); if (!t) return; $('[data-t=qty]', t).textContent = r.qty || ''; $('[data-t=cost]', t).textContent = r.cost ? r.cost.toFixed(2) : ''; });
   const mark = (ok, on) => !on ? '' : ok ? ' <span class="ok">✓ matches</span>' : ' <span class="bad">✗ does not match</span>';
   $('#tot').innerHTML = `<span>Pairs or pieces</span><b>${c.pairs}${mark(c.pairsOk, C.num(D.paperPairs))}</b><span>Goods</span><b>${C.money(c.goods)}</b>${c.off ? `<span>Discount</span><b>− ${C.money(c.off)}</b>` : ''}<span>GST</span><b>${C.money(c.gst)}</b>${c.freight ? `<span>Freight</span><b>${C.money(c.freight)}</b>` : ''}${c.roundOff ? `<span>Round-off</span><b>${C.money(c.roundOff)}</b>` : ''}<span>Calculated total</span><b>${C.money(c.total)}${mark(c.totalOk, c.paper)}</b>`;
-  const n = E.count, a = E.appr, own = can.owner(), same = c.pairsOk && c.totalOk;
+  const n = E.count, a = E.appr, own = can.owner(), same = c.pairsOk && c.totalOk, stale = n && n.rev !== C.goodsRev(D), rev = C.billRev(D);
   const wrong = n && n.status === 'done' ? D.articles.flatMap(x => x.rows.map(r => ({ x, r, got: (n.counted || {})[r.rid] ?? 0, q: C.qtyOf(r) }))).filter(z => z.got !== z.q) : [];
-  const counted = own || (n && n.status === 'done' && n.pairs === c.pairs && !wrong.length);
-  const okd = a && a.status === 'yes' && a.pairs === c.pairs && a.paperPairs === C.num(D.paperPairs) && a.paperTotal === c.paper && a.calcTotal === c.total;
+  const counted = own || (n && n.status === 'done' && !stale && n.pairs === c.pairs && !wrong.length);
+  const okd = a && a.status === 'yes' && a.okRev === rev, asked = a && a.status === 'asked' && a.rev === rev;
   let msg = '', btn = '';
   if (P.length) msg = `<div class="box"><b>Still to fill (${P.length})</b><ul>${P.slice(0, 4).map(p => `<li>${esc(p)}</li>`).join('')}</ul></div>`;
+  else if (stale && !own){ msg = '<div class="box b">The articles, colours, sizes, MRP or quantities were changed after this went for counting. The boxes must be counted again.</div>'; btn = '<button class="main" id="resend">Send for a new count</button>'; }
   else if (n && n.status === 'waiting' && !own){ msg = '<div class="box">Waiting for another staff member to log in and count the boxes.</div>'; btn = '<button id="recall">Take back to change</button>'; }
   else if (!own && !n) { msg = '<div class="box g">Ready. Another person now counts the boxes before stock is added.</div>'; btn = '<button class="main" id="send">Send for box count</button>'; }
   else if (!counted){ msg = `<div class="box b"><b>${esc(n.countedByName)} counted ${n.pairs}; this entry has ${c.pairs}</b><ul>${wrong.map(z => `<li>${esc(z.x.article || z.x.type)} ${esc(z.r.colours.join(' / '))}: counted ${z.got}, entered ${z.q}</li>`).join('')}</ul>Check the boxes. Correct the entry, or ask for a new count.</div>`; btn = '<button id="recall">Count again</button>'; }
-  else if (!same && !okd && !own){ msg = a && a.status === 'asked' ? '<div class="box">Waiting for the owner’s answer.</div>' : `<div class="box b">${a && a.status === 'no' ? 'The owner said no. ' : ''}The entry does not match the paper bill. Correct it, or send it to the owner with a reason.</div>`; btn = '<button class="main" id="askow">Ask the owner</button>'; }
+  else if (!same && !okd && !own){ msg = asked ? '<div class="box">Waiting for the owner’s answer.</div>' : `<div class="box b">${a && a.status === 'no' && a.rev === rev ? 'The owner said no. ' : a && a.status !== 'no' ? 'The entry was changed after it went to the owner, so ask again. ' : ''}The entry does not match the paper bill. Correct it, or send it to the owner with a reason.</div>`; btn = '<button class="main" id="askow">Ask the owner</button>'; }
   else { msg = `<div class="box g">${counted && !own ? 'Boxes counted by ' + esc(n.countedByName) + '. ' : ''}Ready to add to stock.</div>`; btn = '<button class="main" id="post">Save and add stock</button>'; }
   // Leave the buttons alone when nothing changed: redrawing them on blur would swallow the click that caused it.
   const foot = msg + (W.length ? `<div class="box">${W.map(esc).join('<br>')}</div>` : '') + `<div class="row">${btn}<button id="sd">Save draft</button><span style="flex:1"></span><button class="danger link" id="dd">Delete entry</button></div>`;
   if ($('#foot').dataset.html === foot) return; $('#foot').dataset.html = foot; $('#foot').innerHTML = foot;
   $('#sd').onclick = e => busy(e.target, async () => { await saveDraft(); toast('Draft saved'); go('purchases'); });
-  $('#dd').onclick = async () => { if (!await sure('Delete this entry? This can’t be undone.', 'Delete')) return; await busy(null, async () => { const b = db.batch(); b.delete(col('drafts').doc(D.id)); if (E.count) b.delete(col('counts').doc(D.id)); b.delete(col('photos').doc(D.id)); b.set(col('log').doc(), log('draft', 'Deleted unsaved purchase: ' + (D.supplierName || 'no supplier') + ' bill ' + D.billNo)); await b.commit(); store.del('entry.' + me.staffId); clearTimeout(kt); D = null; go('purchases'); }); };
+  $('#dd').onclick = async () => { if (!await sure('Delete this entry? This can’t be undone.', 'Delete')) return; await busy(null, async () => { const b = db.batch(); b.delete(col('drafts').doc(D.id)); if (E.count) b.delete(col('counts').doc(D.id)); b.delete(col('photos').doc(D.id)); b.set(col('log').doc(), log('draft', 'Deleted unsaved purchase: ' + (D.supplierName || 'no supplier') + ' bill ' + D.billNo)); clearTimeout(kt); kt = 0; await b.commit(); D = null; go('purchases'); }); };
   if ($('#send')) $('#send').onclick = e => busy(e.target, sendCount);
+  if ($('#resend')) $('#resend').onclick = e => busy(e.target, async () => { await col('counts').doc(D.id).delete(); await sendCount(); });
   if ($('#recall')) $('#recall').onclick = e => busy(e.target, async () => { await col('counts').doc(D.id).delete(); toast('You can change the entry now'); });
   if ($('#askow')) $('#askow').onclick = askOwner;
   if ($('#post')) $('#post').onclick = e => post(e.target);
 }
-async function saveDraft(){ const { photo, ...d } = D, b = db.batch(); b.set(col('drafts').doc(D.id), { d, by: me.staffId, byName: me.name, at: FV.serverTimestamp() }); if (photo) b.set(col('photos').doc(D.id), { img: photo }); await b.commit(); }
+async function saveDraft(){ clearTimeout(kt); kt = 0; await col('drafts').doc(D.id).set({ d: JSON.parse(JSON.stringify(D)), by: me.staffId, byName: me.name, at: FV.serverTimestamp() }); }
 async function sendCount(){
+  if ((await col('billkeys').doc(C.billKey(D.supplierId, D.billNo, D.billDate)).get()).exists) throw { message: 'This supplier’s bill number is already entered. Check the bill' };
   await saveDraft();
-  await col('counts').doc(D.id).set({ status: 'waiting', sentBy: me.staffId, sentByName: me.name, sentAt: FV.serverTimestamp(), supplier: D.supplierName, billNo: D.billNo,
+  await col('counts').doc(D.id).set({ status: 'waiting', rev: C.goodsRev(D), sentBy: me.staffId, sentByName: me.name, sentAt: FV.serverTimestamp(), supplier: D.supplierName, billNo: D.billNo,
     rows: D.articles.flatMap(a => a.rows.map(r => ({ rid: r.rid, name: a.type === 'Carry bags' ? 'Carry bags' : [a.brand, a.article].filter(Boolean).join(' '), colour: r.colours.join(' / '), mrp: C.num(r.mrp), sizes: Object.keys(r.q).filter(s => C.num(r.q[s])) }))) });
   toast('Sent. Another person can count now');
 }
 async function askOwner(){
   let t = ''; const v = await ask('<h2>Ask the owner</h2><label>Reason, for example “2 pairs short, supplier will send”<textarea id="rs" rows="3" required></textarea></label><div class="row" style="margin-top:12px"><button class="main" value="yes">Send</button><button value="" formnovalidate>Cancel</button></div>', d => $('#rs', d).oninput = e => t = e.target.value.trim());
   if (!v || !t) return; const c = C.calc(D);
-  await busy(null, async () => { await saveDraft(); await col('approvals').doc(D.id).set({ status: 'asked', reason: t, supplier: D.supplierName, billNo: D.billNo, pairs: c.pairs, paperPairs: C.num(D.paperPairs), paperTotal: c.paper, calcTotal: c.total, by: me.staffId, byName: me.name, at: FV.serverTimestamp() }); toast('Sent to the owner'); });
+  await busy(null, async () => { await saveDraft(); await col('approvals').doc(D.id).set({ status: 'asked', rev: C.billRev(D), reason: t, supplier: D.supplierName, billNo: D.billNo, pairs: c.pairs, paperPairs: C.num(D.paperPairs), paperTotal: c.paper, calcTotal: c.total, by: me.staffId, byName: me.name, at: FV.serverTimestamp() }); toast('Sent to the owner'); });
 }
 async function post(btn){
-  const d = D, c = C.calc(d), own = can.owner(), same = c.pairsOk && c.totalOk; let reason = E.appr && E.appr.status === 'yes' && !same ? E.appr.reason : '';
+  const d = JSON.parse(JSON.stringify(D)), c = C.calc(d), own = can.owner(), same = c.pairsOk && c.totalOk, P = C.problems(d, today()); if (P.length) return toast(P[0], true);
+  const goodsRev = C.goodsRev(d), billRev = C.billRev(d), hasCount = E.count && E.count.status === 'done' && E.count.rev === goodsRev && E.count.pairs === c.pairs;
+  let reason = E.appr && E.appr.okRev === billRev && !same ? E.appr.reason : '';
   if (own && !same){ let t = ''; const v = await ask(`<h2>Does not match the paper bill</h2><p>Pairs: ${c.pairs} entered, ${esc(d.paperPairs)} on bill. Total: ${C.money(c.total)} calculated, ${C.money(c.paper)} on bill.</p><label>Reason<textarea id="rs" rows="2" required></textarea></label><div class="row" style="margin-top:12px"><button class="main" value="yes">Save anyway</button><button value="" formnovalidate>Cancel</button></div>`, x => $('#rs', x).oninput = e => t = e.target.value.trim()); if (!v || !t) return; reason = t; }
-  if (!await sure(`Add <b>${c.pairs}</b> pairs or pieces from <b>${esc(d.supplierName)}</b>, bill <b>${esc(d.billNo)}</b>, total <b>${C.money(c.paper)}</b> to stock?<br><span class="muted">Only the owner can correct it afterwards.</span>`, 'Add to stock')) return;
+  if (!await sure(`Add <b>${c.pairs}</b> pairs or pieces from <b>${esc(d.supplierName)}</b>, bill <b>${esc(d.billNo)}</b>, total <b>${C.money(c.paper)}</b> to stock?${own && !hasCount ? '<br><b class="bad">Nobody has counted these boxes. This will be written in the day’s list.</b>' : ''}<br><span class="muted">Only the owner can correct it afterwards.</span>`, 'Add to stock')) return;
   await busy(btn, async () => {
-    if (own && !same) await col('approvals').doc(d.id).set({ status: 'yes', reason, supplier: d.supplierName, billNo: d.billNo, pairs: c.pairs, paperPairs: C.num(d.paperPairs), paperTotal: c.paper, calcTotal: c.total, by: me.staffId, byName: me.name, at: FV.serverTimestamp() });
-    await loadItems(true);
+    // The same number in the year before or after is allowed, but only knowingly.
+    const near = await Promise.all([-1, 1].map(n => col('billkeys').doc(C.billKey(d.supplierId, d.billNo, d.billDate, n)).get())), repeat = near.some(x => x.exists);
+    if (repeat && !await sure('This supplier already has a bill with this number in another financial year. Is this really a different bill? The owner will see it in the day’s list.', 'Yes, different bill')) return;
+    clearTimeout(kt); kt = 0;
+    if (own && !same) await col('approvals').doc(d.id).set({ status: 'yes', rev: billRev, okRev: billRev, reason, supplier: d.supplierName, billNo: d.billNo, pairs: c.pairs, paperPairs: C.num(d.paperPairs), paperTotal: c.paper, calcTotal: c.total, by: me.staffId, byName: me.name, at: FV.serverTimestamp() });
+    let now;
     const saved = await db.runTransaction(async tx => {
-      const pref = col('purchases').doc(d.id), bk = col('billkeys').doc(d.supplierId + '_' + C.key(d.billNo)), cr = col('counters').doc('main');
-      const flat = d.articles.flatMap(a => a.rows.map(r => ({ a, r })));
-      // Same article and colour already in the shop app: use its code instead of making a second one.
-      flat.forEach(z => { z.code = z.a.type === 'Carry bags' ? 'BAG' : z.r.code || (Object.values(items).find(i => C.key(i.article) === C.key(z.a.article) && C.key(i.brand) === C.key(z.a.brand) && i.gender === (z.a.gender || '') && C.colourKey(i.colours) === C.colourKey(z.r.colours)) || {}).code || ''; });
-      const codes = [...new Set(flat.map(z => z.code).filter(Boolean))];
-      const [ps, bs, cs, ...is] = await Promise.all([tx.get(pref), tx.get(bk), tx.get(cr), ...codes.map(x => tx.get(col('items').doc(x)))]);
+      const pref = col('purchases').doc(d.id), bkey = C.billKey(d.supplierId, d.billNo, d.billDate), bk = col('billkeys').doc(bkey), cr = col('counters').doc('main');
+      const flat = d.articles.flatMap(a => a.rows.map(r => { const bag = a.type === 'Carry bags'; return { a, r, bag, k: bag ? '' : C.itemKey(a, r.colours), code: bag ? 'BAG' : r.code || '' }; }));
+      const keys = [...new Set(flat.map(z => z.k).filter(Boolean))];
+      const [ps, bs, cs, ...ks] = await Promise.all([tx.get(pref), tx.get(bk), tx.get(cr), ...keys.map(k => tx.get(col('itemkeys').doc(k)))]);
       if (ps.exists) throw { message: 'This purchase is already saved' };
       if (bs.exists) throw { message: 'This supplier’s bill number is already entered. Check the bill' };
       const n = cs.exists ? cs.data() : { purchase: 1000, item: 1000, barcode: 10000000 }; n.purchase++;
-      const now = {}, costs = {}, fresh = {}; is.forEach((s, i) => now[codes[i]] = s.exists ? s.data() : null);
-      const month = d.recDate.slice(0, 7), prices = [];
-      const lines = flat.map(z => {
-        const { a, r } = z, bag = a.type === 'Carry bags', row = c.rows.find(x => x.rid === r.rid);
-        const fk = a.aid + '|' + C.colourKey(r.colours); let code = z.code || fresh[fk]; if (!code){ code = fresh[fk] = 'S' + (++n.item); }
-        const was = now[code], info = bag ? { article: 'Carry bag', brand: '', category: 'Carry bags' } : { article: a.article.trim(), brand: a.brand, category: a.category };
-        const add = C.addToBatches(was ? was.batches : {}, bag ? { ...r, mrp: 0, sell: 0 } : r, () => String(++n.barcode), { mo: month, p: 'P-' + n.purchase });
-        now[code] = { ...(was || {}), type: a.type, ...info, style: a.style || '', gender: a.gender || '', colours: r.colours, sizeList: sizeName(a), rack: a.rack || (was && was.rack) || '', img: a.img || (was && was.img) || '', design: (was && was.design) || a.aid, old: !!((was && was.old) || (r.code && !/^S/.test(r.code))), batches: add.batches, lastPurchase: d.id, updatedAt: FV.serverTimestamp() };
+      // One code per item: a code already used for this brand, article and colour wins, then one picked in this same bill, then a new one.
+      const codeOf = {}, known = new Set(); ks.forEach((x, i) => { if (x.exists){ codeOf[keys[i]] = x.data().code; known.add(keys[i]); } });
+      flat.forEach(z => { if (z.code && z.k && !codeOf[z.k]) codeOf[z.k] = z.code; });
+      flat.forEach(z => { if (!z.code) z.code = codeOf[z.k] = codeOf[z.k] || 'S' + (++n.item); });
+      const codes = [...new Set(flat.map(z => z.code))], is = await Promise.all(codes.map(x => tx.get(col('items').doc(x))));
+      now = {}; is.forEach((x, i) => now[codes[i]] = x.exists ? x.data() : null);
+      const costs = {}, names = {}, prices = [], month = d.recDate.slice(0, 7);
+      const lines = flat.map(({ a, r, bag, code }) => {
+        const row = c.rows.find(x => x.rid === r.rid), was = now[code], w = was || {};
+        // An item already in the shop keeps its own name, brand and colours, whatever was typed here.
+        const it = { type: w.type || a.type, article: w.article || (bag ? 'Carry bag' : a.article.trim()), brand: w.brand || (bag ? '' : a.brand), category: w.category || a.category || (bag ? 'Carry bags' : ''), style: w.style || a.style || '', gender: w.gender || a.gender || '', colours: w.colours && w.colours.length ? w.colours : r.colours, sizeList: w.sizeList || sizeName(a), rack: a.rack || w.rack || '', img: w.img || a.img || '' };
+        const add = C.addToBatches(w.batches || {}, bag ? { ...r, mrp: 0, sell: 0 } : r, () => String(++n.barcode), { mo: month, p: 'P-' + n.purchase });
+        now[code] = { ...w, ...it, design: w.design || a.aid, old: !!(w.old || (r.code && !/^S/.test(r.code))), batches: add.batches, lastPurchase: d.id, updatedAt: FV.serverTimestamp() };
         const k = costs[code] = costs[code] || {}; add.moves.forEach(m => { k[m.id] = k[m.id] || { v: 0, q: 0 }; k[m.id].v += row.real * m.qty; k[m.id].q += m.qty; });
-        const name = [info.brand, info.article, r.colours.join('/')].filter(Boolean).join(' ');
+        const name = names[code] = [it.brand, it.article, it.colours.join('/')].filter(Boolean).join(' ');
         if (!bag && add.moves.some(m => m.old !== C.num(r.sell))) prices.push({ code, name, mrp: C.num(r.mrp), sell: C.num(r.sell), cost: row.real, old: (add.moves.find(m => m.old != null) || {}).old ?? null });
-        return { code, name, type: a.type, brand: info.brand, article: info.article, colours: r.colours, qty: row.qty, mrp: bag ? 0 : C.num(r.mrp), sell: bag ? 0 : C.num(r.sell), moves: add.moves.map(({ id, size, qty }) => ({ id, size, qty })) };
+        return { code, name, type: it.type, brand: it.brand, article: it.article, colours: it.colours, qty: row.qty, mrp: bag ? 0 : C.num(r.mrp), sell: bag ? 0 : C.num(r.sell), moves: add.moves.map(({ id, size, qty }) => ({ id, size, qty })) };
       });
       const amount = d.pay.status === 'Paid' ? c.paper : d.pay.status === 'Part paid' ? C.num(d.pay.amount) : 0;
-      const rec = { no: 'P-' + n.purchase, supplierId: d.supplierId, supplierName: d.supplierName, billNo: d.billNo.trim(), billDate: d.billDate, recDate: d.recDate, pairs: c.pairs, paperPairs: C.num(d.paperPairs), calcTotal: c.total, paperTotal: c.paper, reason,
-        pay: { status: d.pay.status, amount, mode: amount ? d.pay.mode : '', ref: amount ? String(d.pay.ref || '').trim() : '' }, lines, countedByName: E.count && E.count.status === 'done' ? E.count.countedByName : '', by: me.staffId, byName: me.name, at: FV.serverTimestamp() };
+      const rec = { no: 'P-' + n.purchase, supplierId: d.supplierId, supplierName: d.supplierName, billNo: d.billNo.trim(), billNoKey: C.key(d.billNo), billKey: bkey, billDate: d.billDate, recDate: d.recDate, pairs: c.pairs, paperPairs: C.num(d.paperPairs), calcTotal: c.total, paperTotal: c.paper, reason, goodsRev, billRev, codes,
+        pay: { status: d.pay.status, amount, mode: amount ? d.pay.mode : '', ref: amount ? String(d.pay.ref || '').trim() : '' }, lines, countedByName: hasCount ? E.count.countedByName : '', by: me.staffId, byName: me.name, at: FV.serverTimestamp() };
       tx.set(pref, rec); tx.set(bk, { purchase: d.id }); tx.set(cr, n);
       tx.set(col('purchase_costs').doc(d.id), { goods: c.goods, off: c.off, gst: c.gst, freight: c.freight, roundOff: c.roundOff, rows: flat.map(z => { const w = c.rows.find(x => x.rid === z.r.rid); return { rate: C.num(z.r.rate), disc: C.num(z.a.disc), gst: C.num(z.a.gst), incl: !!z.a.incl, cost: C.r2(w.cost), real: w.real }; }) });
-      Object.keys(costs).forEach(code => { tx.set(col('items').doc(code), now[code]); const k = {}; Object.entries(costs[code]).forEach(([id, v]) => k[id] = { v: FV.increment(C.r2(v.v)), q: FV.increment(v.q) }); tx.set(col('costs').doc(code), { ...k, lastPurchase: d.id }, { merge: true }); });
+      const avg = [];
+      codes.forEach(code => { const k = {}, L = Object.values(costs[code]), one = C.r2(L.reduce((x, v) => x + v.v, 0) / L.reduce((x, v) => x + v.q, 0)); avg.push({ code, name: names[code], cost: one });
+        Object.entries(costs[code]).forEach(([id, v]) => k[id] = { v: FV.increment(C.r2(v.v)), q: FV.increment(v.q) });
+        tx.set(col('items').doc(code), now[code]); tx.set(col('costs').doc(code), { ...k, h: FV.arrayUnion({ p: rec.no, c: one, t: Date.now() }), lastPurchase: d.id }, { merge: true }); });
+      keys.filter(k => !known.has(k)).forEach(k => tx.set(col('itemkeys').doc(k), { code: codeOf[k], purchase: d.id }));
       tx.delete(col('drafts').doc(d.id));
-      tx.set(col('log').doc(), log('purchase', `${rec.no}: ${rec.supplierName}, bill ${rec.billNo}, ${rec.pairs} pairs, ${C.money(rec.paperTotal)}`, { ref: d.id }));
-      if (prices.length) tx.set(col('log').doc(), log('price', `${prices.length} new or changed selling prices in ${rec.no}`, { prices }));
+      const notes = [own && !hasCount ? 'saved by the owner without a box count' : '', reason ? 'did not match the paper bill: ' + reason : '', repeat ? 'same bill number exists in another year' : ''].filter(Boolean);
+      tx.set(col('log').doc('p_' + d.id), log('purchase', `${rec.no}: ${rec.supplierName}, bill ${rec.billNo}, ${rec.pairs} pairs, ${C.money(rec.paperTotal)}${notes.length ? ' (' + notes.join('; ') + ')' : ''}`, { ref: d.id, no: rec.no, costs: avg }));
+      if (prices.length) tx.set(col('log').doc(), log('price', `${prices.length} new or changed selling price${prices.length > 1 ? 's' : ''} in ${rec.no}`, { prices }));
       if (amount) tx.set(col('log').doc(), log('payment', `Paid ${rec.supplierName} ${C.money(amount)} by ${rec.pay.mode}${rec.pay.ref ? ', ref ' + rec.pay.ref : ''} (${rec.no})`));
       return rec;
     });
-    clearTimeout(kt); store.del('entry.' + me.staffId); D = null; items = null; toast(saved.no + ' saved. Stock added'); go('stickers', saved);
+    if (items) Object.entries(now).forEach(([code, x]) => items[code] = { ...x, code });
+    D = null; toast(saved.no + ' saved. Stock added'); go('stickers', saved);
   });
 }
 /* typing, picking and keyboard in the entry screen */
@@ -394,7 +428,7 @@ app.addEventListener('input', e => {
 });
 app.addEventListener('change', async e => {
   if (view !== 'entry' || !D) return; const el = e.target, s = el.dataset, { a, r } = find(el);
-  if (el.id === 'ph' && el.files[0]) return busy(null, async () => { D.photo = await shrink(el.files[0]); await col('photos').doc(D.id).set({ img: D.photo }); $('#phs').textContent = 'Photo added'; });
+  if (el.id === 'ph' && el.files[0]) return busy(null, async () => { await col('photos').doc(D.id).set({ img: await shrink(el.files[0]) }); D.photo = true; keep(); $('#phs').textContent = 'Photo added'; });
   if (s.d === 'supplierId'){ D.supplierName = (suppliers.find(x => x.id === el.value) || {}).name || ''; }
   if (s.p === 'status'){ keep(); return drawEntry(); }
   if (s.set !== undefined && r && el.value){ r.q = { ...C.SIZE_SETS[sizeName(a)][el.value] }; keep(); return redrawArt(a); }
@@ -417,9 +451,9 @@ function searchArt(el, a){
   const hit = t => { const k = C.key(t); return words.every(w => k.includes(w)); }, mine = Object.values(items || {}).filter(i => i.code !== 'BAG'), codes = new Set(mine.map(i => i.code));
   const L = [...mine.filter(i => hit(i.brand + i.article + (i.colours || []).join('') + i.code)), ...(catalog || []).filter(p => !codes.has(p.id) && hit([p.displayName, p.rawName, p.brand, p.color, p.id].join(' '))).slice(0, 12).map(fromCatalog)].slice(0, 12);
   box.classList.toggle('hidden', !L.length); box.innerHTML = '<div class="muted small" style="padding:6px 12px">Already in the shop? Pick it. If not, keep typing the new name.</div>' + L.map((i, n) => `<button data-hit="${n}">${i.img ? `<img class="th" src="${esc(i.img)}" loading="lazy" alt="">` : '<span class="th"></span>'}<span><b>${esc([i.brand, i.article].filter(Boolean).join(' '))}</b><br><span class="muted small">${esc(i.code)} · ${esc((i.colours || []).join(' / ') || 'colour not set')}</span></span></button>`).join('');
-  $$('[data-hit]', box).forEach(b => b.onclick = () => { const i = L[b.dataset.hit]; Object.assign(a, { type: i.type || (['Socks', 'Belts', 'Wallets', 'Kiwi', 'Lace'].includes(i.category) ? 'Accessories' : 'Footwear'), article: i.article, brand: i.brand || '', category: i.category || '', style: i.style || '', gender: i.gender || '', sizes: i.sizeList || '', rack: i.rack || '', img: i.img || '' });
+  $$('[data-hit]', box).forEach(b => b.onclick = () => { const i = L[b.dataset.hit]; Object.assign(a, { type: i.type || (['Socks', 'Belts', 'Wallets', 'Kiwi', 'Lace'].includes(i.category) ? 'Accessories' : 'Footwear'), article: i.article, brand: i.brand || '', category: i.category || '', style: i.style || '', gender: i.gender || '', sizes: i.sizeList || '', rack: i.rack || '', img: i.img || '', lock: { article: true, brand: !!i.brand, gender: !!i.gender } });
     if (a.type === 'Accessories' && !a.sizes) a.sizes = 'One size'; const bs = Object.values(i.batches || {}), l = bs[bs.length - 1]; let w = a.rows.find(x => !C.qtyOf(x) && !x.code); if (!w){ w = blankRow(); a.rows.push(w); }
-    Object.assign(w, { code: i.code, colours: i.colours || [], mrp: l ? String(l.m) : w.mrp, sell: l ? String(l.r) : w.sell }); keep(); redrawArt(a); });
+    Object.assign(w, { code: i.code, fix: (i.colours || []).length > 0, colours: i.colours || [], mrp: l ? String(l.m) : w.mrp, sell: l ? String(l.r) : w.sell }); keep(); redrawArt(a); });
 }
 app.addEventListener('click', async e => {
   if (view !== 'entry' || !D) return; const b = e.target.closest('button'); if (!b) return;
@@ -427,9 +461,10 @@ app.addEventListener('click', async e => {
   const act = b.dataset.do; if (!act) return; const { a, r } = find(b);
   if (act === 'delart'){ if (await sure('Remove this article?', 'Remove')){ D.articles = D.articles.filter(x => x !== a); keep(); drawEntry(); } return; }
   if (act === 'addrow') a.rows.push(blankRow());
-  if (act === 'copy') a.rows.splice(a.rows.indexOf(r) + 1, 0, { ...r, rid: rid(), code: '', colours: [], q: { ...r.q } });
+  if (act === 'copy') a.rows.splice(a.rows.indexOf(r) + 1, 0, { ...r, rid: rid(), code: '', fix: false, colours: [], q: { ...r.q } });
   if (act === 'del') a.rows = a.rows.filter(x => x !== r);
-  if (act === 'colour'){ const v = await pickColours(r.colours); if (!v) return; if (C.colourKey(v) !== C.colourKey(r.colours) && r.colours.length) r.code = ''; r.colours = v; }
+  if (act === 'colour'){ const v = await pickColours(r.colours); if (!v) return; if (C.colourKey(v) !== C.colourKey(r.colours) && r.fix){ r.code = ''; r.fix = false; } r.colours = v; }
+  if (act === 'unlock'){ if (!await sure('Use this as a different, new article? Its old item code will not be used.', 'Yes, new article')) return; a.lock = {}; a.img = ''; a.rows.forEach(x => { x.code = ''; x.fix = false; }); }
   keep(); redrawArt(a);
   if (act === 'colour') $(`[data-rid="${r.rid}"] [data-r=mrp]`)?.focus();
 });
@@ -446,7 +481,7 @@ async function pickColours(now){
 }
 app.addEventListener('keydown', e => {
   if (view !== 'entry' || !D) return; const el = e.target;
-  if (e.key === 'Enter' && ['INPUT', 'SELECT'].includes(el.tagName)){ e.preventDefault(); const L = $$('input:not([type=file]),select,.cbtn', app).filter(x => x.offsetParent && x.dataset.set === undefined); const n = L[L.indexOf(el) + 1]; if (n){ n.focus(); if (n.select) n.select(); } }
+  if (e.key === 'Enter' && ['INPUT', 'SELECT'].includes(el.tagName)){ e.preventDefault(); const L = $$('input:not([type=file]),select,.cbtn', app).filter(x => x.offsetParent && !x.disabled && x.dataset.set === undefined); const n = L[L.indexOf(el) + 1]; if (n){ n.focus(); if (n.select) n.select(); } }
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) && el.closest('table.g') && el.tagName === 'INPUT'){
     const td = el.closest('td'), tr = td.parentElement; let t;
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown'){ const o = e.key === 'ArrowUp' ? tr.previousElementSibling : tr.nextElementSibling; t = o && o.children[td.cellIndex]; } else { if (el.value && el.selectionStart !== (e.key === 'ArrowLeft' ? 0 : el.value.length)) return; t = e.key === 'ArrowLeft' ? td.previousElementSibling : td.nextElementSibling; }
@@ -469,14 +504,25 @@ VIEWS.count = id => {
 };
 
 /* ---------- owner: approvals and today's list ---------- */
-VIEWS.approvals = () => {
-  app.innerHTML = `<h1>Approvals</h1>${approvals.length ? approvals.map(a => `<div class="card"><b>${esc(a.supplier)}, bill ${esc(a.billNo)}</b><p>${esc(a.byName)}: “${esc(a.reason)}”</p><table><tr><th></th><th>Entered</th><th>On paper bill</th></tr><tr><td>Pairs</td><td>${a.pairs}</td><td>${a.paperPairs}</td></tr><tr><td>Total</td><td>${C.money(a.calcTotal)}</td><td>${C.money(a.paperTotal)}</td></tr></table><div class="row" style="margin-top:12px"><button class="main" data-y="${a.id}">Approve</button><button data-n="${a.id}">Say no</button></div></div>`).join('') : '<div class="card muted">Nothing is waiting for you.</div>'}`;
-  const set = (id, status) => busy(null, async () => { const a = approvals.find(x => x.id === id), b = db.batch(); b.update(col('approvals').doc(id), { status, answeredAt: FV.serverTimestamp() }); b.set(col('log').doc(), log('approval', (status === 'yes' ? 'Approved' : 'Refused') + ' purchase with a difference: ' + a.supplier + ', bill ' + a.billNo)); await b.commit(); approvals = approvals.filter(x => x.id !== id); toast(status === 'yes' ? 'Approved' : 'Refused'); go('approvals'); });
+VIEWS.approvals = async () => {
+  const L = await Promise.all(approvals.map(async a => { const x = await col('drafts').doc(a.id).get(), d = x.exists ? x.data().d : null; return { a, d, ok: d && C.billRev(d) === a.rev }; }));
+  if (view !== 'approvals') return;
+  const card = ({ a, d, ok }) => { const c = ok && C.calc(d); return `<div class="card"><b>${esc(a.supplier)}, bill ${esc(a.billNo)}</b><p>${esc(a.byName)}: “${esc(a.reason)}”</p><table><tr><th></th><th>Entered</th><th>On paper bill</th></tr><tr><td>Pairs</td><td>${a.pairs}</td><td>${a.paperPairs}</td></tr><tr><td>Total</td><td>${C.money(a.calcTotal)}</td><td>${C.money(a.paperTotal)}</td></tr></table>
+    ${ok ? `<p class="muted small">Bill date ${nice(d.billDate)}. ${esc(d.pay.status)}${d.pay.status !== 'Unpaid' ? ' by ' + esc(d.pay.mode) + ' ' + esc(d.pay.ref) : ''}.${c.off ? ' Discount ' + C.money(c.off) + '.' : ''} GST ${C.money(c.gst)}.${c.freight ? ' Freight ' + C.money(c.freight) + '.' : ''}</p><div class="scroll"><table><tr><th>Item</th><th>Sizes</th><th class="right">Bill rate</th><th class="right">MRP</th><th class="right">Selling</th></tr>${d.articles.flatMap(x => x.rows.map(r => `<tr><td>${esc([x.brand, x.article].filter(Boolean).join(' '))}<br><span class="muted small">${esc(r.colours.join(' / '))} ${esc(r.code || '')}</span></td><td>${Object.entries(r.q).map(([z, q]) => esc(z) + ': ' + esc(q)).join(', ')}</td><td class="right">${C.money(C.num(r.rate))}</td><td class="right">${r.mrp ? C.money(C.num(r.mrp)) : '–'}</td><td class="right">${r.sell ? C.money(C.num(r.sell)) : '–'}</td></tr>`)).join('')}</table></div>
+    <div class="row" style="margin-top:12px"><button class="main" data-y="${a.id}">Approve</button><button data-n="${a.id}">Say no</button>${d.photo ? `<button class="link" data-ph="${a.id}">See bill photo</button>` : ''}</div>` : '<div class="box">This entry was changed after it was sent. It must be sent to you again.</div>'}</div>`; };
+  app.innerHTML = `<h1>Approvals</h1>${L.length ? L.map(card).join('') : '<div class="card muted">Nothing is waiting for you.</div>'}`;
+  // okRev is the entry shown on this screen, so a later change can never ride on this answer.
+  const set = (id, status) => busy(null, async () => { const { a } = L.find(x => x.a.id === id), b = db.batch(); b.update(col('approvals').doc(id), { status, okRev: status === 'yes' ? a.rev : '', answeredAt: FV.serverTimestamp() }); b.set(col('log').doc(), log('approval', (status === 'yes' ? 'Approved' : 'Refused') + ' purchase with a difference: ' + a.supplier + ', bill ' + a.billNo)); await b.commit(); approvals = approvals.filter(x => x.id !== id); toast(status === 'yes' ? 'Approved' : 'Refused'); go('approvals'); });
   $$('[data-y]').forEach(b => b.onclick = () => set(b.dataset.y, 'yes')); $$('[data-n]').forEach(b => b.onclick = () => set(b.dataset.n, 'no'));
+  $$('[data-ph]').forEach(b => b.onclick = () => busy(b, async () => { const p = await col('photos').doc(b.dataset.ph).get(); if (p.exists) ask(`<img src="${esc(p.data().img)}" alt="Supplier bill" style="max-width:100%"><button value="">Close</button>`); }));
 };
 VIEWS.today = async day => {
   day = day || today(); const s = await col('log').where('day', '==', day).get(), L = s.docs.map(d => d.data()).sort((a, b) => b.at.toMillis() - a.at.toMillis());
-  app.innerHTML = `<div class="row"><h1>Day’s list</h1><span style="flex:1"></span><input type="date" id="dy" value="${day}" max="${today()}" style="width:170px"></div>${L.length ? L.map(l => `<div class="card"><b>${esc(l.text)}</b><br><span class="muted small">${esc(l.byName)}, ${when(l.at)}</span>${l.prices ? `<div class="scroll"><table><tr><th>Code</th><th>Item</th><th class="right">Cost</th><th class="right">MRP</th><th class="right">Selling</th><th class="right">Before</th></tr>${l.prices.map(p => `<tr><td>${esc(p.code)}</td><td>${esc(p.name)}</td><td class="right">${C.money(p.cost)}</td><td class="right">${C.money(p.mrp)}</td><td class="right ${p.sell < p.cost ? 'bad' : ''}">${C.money(p.sell)}</td><td class="right">${p.old == null ? 'new' : C.money(p.old)}</td></tr>`).join('')}</table></div>` : ''}</div>`).join('') : '<div class="card muted">Nothing recorded on this day.</div>'}`;
+  // Cost against the purchase before this one. Only the owner's screen can read costs.
+  const codes = [...new Set(L.flatMap(l => (l.costs || []).map(x => x.code)))], H = {}; (await Promise.all(codes.map(x => col('costs').doc(x).get()))).forEach(d => H[d.id] = d.exists ? d.data().h || [] : []);
+  L.forEach(l => l.up = (l.costs || []).map(x => { const h = H[x.code].slice().sort((a, b) => a.t - b.t), i = h.findIndex(z => z.p === l.no), was = i > 0 ? h[i - 1].c : 0; return { ...x, was }; }).filter(x => x.was && x.cost > x.was * 1.1));
+  const ups = l => l.up.length ? `<div class="box b"><b>Purchase cost went up by more than 10%</b><ul>${l.up.map(x => `<li>${esc(x.code)} ${esc(x.name)}: ${C.money(x.was)} → ${C.money(x.cost)} (+${Math.round((x.cost / x.was - 1) * 100)}%)</li>`).join('')}</ul></div>` : '';
+  app.innerHTML = `<div class="row"><h1>Day’s list</h1><span style="flex:1"></span><input type="date" id="dy" value="${day}" max="${today()}" style="width:170px"></div>${L.length ? L.map(l => `<div class="card"><b>${esc(l.text)}</b><br><span class="muted small">${esc(l.byName)}, ${when(l.at)}</span>${ups(l)}${l.prices ? `<div class="scroll"><table><tr><th>Code</th><th>Item</th><th class="right">Cost</th><th class="right">MRP</th><th class="right">Selling</th><th class="right">Before</th></tr>${l.prices.map(p => `<tr><td>${esc(p.code)}</td><td>${esc(p.name)}</td><td class="right">${C.money(p.cost)}</td><td class="right">${C.money(p.mrp)}</td><td class="right ${p.sell < p.cost ? 'bad' : ''}">${C.money(p.sell)}</td><td class="right">${p.old == null ? 'new' : C.money(p.old)}</td></tr>`).join('')}</table></div>` : ''}</div>`).join('') : '<div class="card muted">Nothing recorded on this day.</div>'}`;
   $('#dy').onchange = e => go('today', e.target.value);
 };
 

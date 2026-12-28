@@ -14,7 +14,7 @@
      CONFIG — edit these three blocks, then deploy.
      ============================================================ -->
 <script>
-const APP_VERSION = "1.15.4"; // bump this on every reupload — shown in Admin so you can confirm the live file
+const APP_VERSION = "1.16.0"; // bump this on every reupload — shown in Admin so you can confirm the live file
 
 const CONFIG = {
   // 1) Paste your Firebase project config here (Project settings → Your apps → Web app).
@@ -777,6 +777,7 @@ async function handleFile(f){
       }
     }
     const parsed=parseWorkbook(wb);
+    if(!parsed.some(p=>p.totalStock>0)) throw new Error('This file has no items with stock in it. Nothing was changed. Export "Inventory List" (Item Category: ALL) from Simple Billing again.');
     prev.innerHTML='<div class="state"><div class="spinner"></div>Comparing against your catalog…</div>';
     // Bring this device's copy up to date (only changed products are read), then compare against it.
     await syncAdminData();
@@ -803,8 +804,11 @@ async function handleFile(f){
     }
     carry.forEach((c,base)=>{ const p=parsed.find(x=>x.base===base); if(p && !changed.includes(p)){ changed.push(p); nUpd++; } });
     const goingOOS=[...existing.entries()].filter(([id,d])=>d.inStock && !parsedBases.has(id)).map(([id])=>id);
+    // Simple Billing lists every item, sold out or not, so a full file never leaves products out (0 in the first 75 imports).
+    const inStockNow=[...existing.values()].filter(d=>d.inStock).length, soldOut=parsed.filter(p=>!p.totalStock && existing.get(p.base)?.inStock).length;
+    const risky=goingOOS.length>10 || (inStockNow>50 && goingOOS.length+soldOut>inStockNow*0.15);
     const issues=parsed.filter(p=>p.issues && p.issues.length);
-    pendingImport={ fileDate, parsed:changed, carry, goingOOS, issues, fileName:f.name, existing, unchanged:parsed.length-changed.length };
+    pendingImport={ risky, missing:goingOOS.length, soldOut, inStockNow, fileDate, parsed:changed, carry, goingOOS, issues, fileName:f.name, existing, unchanged:parsed.length-changed.length };
     renderImportPreview(nNew,nUpd,goingOOS.length,issues.length,parsed.length-changed.length);
   }catch(err){
     console.error(err);
@@ -824,10 +828,12 @@ function renderImportPreview(nNew,nUpd,nOOS,nIss,nSame){
     </div>
     <p class="sub" style="margin:6px 0 4px">${nSame} products unchanged — skipped.</p>
     <p class="sub" style="margin:6px 0 14px">New products land in the mapping queue. Updates change stock &amp; price only — names, photos and mapping are never touched. Out-of-stock products are hidden from customers but kept.</p>
-    <div style="display:flex;gap:10px"><button class="btn primary" id="applyImport">Apply import</button><button class="btn ghost" id="cancelImport">Cancel</button></div>
+    ${pendingImport.risky?`<div class="issue" id="riskBox"><span class="idot"></span><div><div class="iwhat">This file looks incomplete</div><div class="iraw">${pendingImport.missing} of ${pendingImport.inStockNow} products in stock are not in this file${pendingImport.soldOut?` and ${pendingImport.soldOut} show zero stock`:''}. They would all be hidden from customers. Usually this means only one category was exported: choose Item Category: ALL and export again.</div><label style="display:flex;gap:8px;margin-top:8px;font-weight:600"><input type="checkbox" id="riskOk" style="width:auto"> I checked: this is the complete stock file</label></div></div>`:''}
+    <div style="display:flex;gap:10px"><button class="btn primary" id="applyImport" ${pendingImport.risky?'disabled':''}>Apply import</button><button class="btn ghost" id="cancelImport">Cancel</button></div>
     <div id="applyProgress" class="hidden" style="margin-top:16px"><div class="progress"><i id="pbar"></i></div><div id="ptext" class="sub" style="margin:6px 0 0"></div></div>`;
   $('#cancelImport').onclick=()=>{ pendingImport=null; $('#importPreview').classList.add('hidden'); };
   $('#applyImport').onclick=applyImport;
+  if($('#riskOk')) $('#riskOk').onchange=e=>{ $('#applyImport').disabled=!e.target.checked; };
 }
 /* Stock age. The billing export has no purchase or sale dates, so each import compares every size with the
    previous import: stock down → lastSale, stock up or a new size → lastIn. New products get firstSeen.
@@ -919,10 +925,12 @@ async function applyImport(){
                    salesCountStart: adminSettings.salesCountStart || dayNo(fileDate||Date.now()) }).catch(e=>console.warn('Settings not saved',e));
     adminProducts=[...existing.entries()].map(([id,d])=>({id,...d})); adminLoaded=true; saveAdminCache();
     renderAdminSummary(); renderIssuesFromDB();
-    await regenerateSnapshot(true, adminProducts);
-    toast('Import applied and published');
+    const published=await publishOrWarn(adminProducts);
+    if(published) toast('Import applied and published');
+    else $('#ptext').innerHTML=`<b style="color:var(--danger)">Stock is imported, but customers still see the old catalog.</b> <button class="btn primary" id="pubRetry">Publish again</button>`;
+    if($('#pubRetry')) $('#pubRetry').onclick=async e=>{ const b=e.target; b.disabled=true; b.textContent='Publishing…'; if(await publishOrWarn()){ $('#ptext').textContent='Done — imported and published.'; toast('Published'); } else { b.disabled=false; b.textContent='Publish again'; } };
     let broken=null; try{ broken=brokenTrendEntry(brokenBefore, adminProducts, dayNo(fileDate||Date.now())); }catch(e){ console.warn('Broken-set trend not worked out',e); }
-    await writeImportLog({ ok:true, by, fileName, fileDate, counts, written:ops.length, ...(broken?{broken}:{}) });
+    await writeImportLog({ ok:true, by, fileName, fileDate, counts, written:ops.length, published, ...(broken?{broken}:{}) });
   }catch(err){
     console.error('Import failed at', done, '/', ops.length, err);
     writeImportLog({ ok:false, by, fileName, fileDate, counts, written:done, error:String(err.message||err).slice(0,200) });
@@ -1129,6 +1137,11 @@ async function regenerateSnapshot(silent, freshList){
     if(!silent) toast('Catalog published — '+list.length+' products live');
     return true;
   }catch(e){ console.error('Publish failed',e); if(!silent) toast('Publish failed: '+e.message,true); return false; }
+}
+/* For automatic publishing: a failure is shown and the Publish button lights up, never reported as done. */
+async function publishOrWarn(list){
+  if(await regenerateSnapshot(true, list)) return true;
+  markDirty(); toast('Not published: customers still see the old catalog. Check the internet and press Publish',true); return false;
 }
 $('#publishBtn').onclick=async()=>{
   const b=$('#publishBtn'), label=b.innerHTML;
@@ -1407,7 +1420,7 @@ async function batchImages(files){
     <div class="stat oos"><div class="num">${miss.length}</div><div class="lbl">No matching code</div></div>
     <div class="stat iss"><div class="num">${fail}</div><div class="lbl">Failed</div></div>
   </div>${miss.length?`<div class="sub">Unmatched filenames (name as CODE.jpg for photo 1, CODE_2.jpg for photo 2, etc): ${miss.map(esc).join(', ')}</div>`:''}`;
-  toast(ok+' photos linked — publishing…'); renderAdminSummary(); await regenerateSnapshot(true); toast(ok+' photos linked and published');
+  toast(ok+' photos linked — publishing…'); renderAdminSummary(); if(await publishOrWarn()) toast(ok+' photos linked and published');
 }
 
 /* =====================================================================
@@ -1576,7 +1589,7 @@ function renderLog(){
       const old = l.fileDate && dayKey(l.fileDate)!==dayKey(l.t) && l.fileDate < new Date(l.t).setHours(0,0,0,0);
       return `<tr><td>${esc(fmtWhen(l.t))}</td><td>${esc(l.by||'—')}</td><td${old?' style="color:var(--warn)" title="File is older than the import day"':''}>${esc(fmtDay(l.fileDate))}</td>
         <td>${c.new||0} new · ${c.updated||0} updated · ${c.outOfStock||0} sold out</td>
-        <td>${l.ok?'<span style="color:var(--ok)">Done</span>':`<span style="color:var(--danger)" title="${esc(l.error||'')}">Failed</span>`}</td></tr>`; }).join('')
+        <td>${l.ok?'<span style="color:var(--ok)">Done</span>'+(l.published===false?' <span style="color:var(--danger)">(not published)</span>':''):`<span style="color:var(--danger)" title="${esc(l.error||'')}">Failed</span>`}</td></tr>`; }).join('')
     + `</tbody></table></div>` : '<div class="state">No imports recorded yet. The log starts with the next stock import.</div>';
 }
 
@@ -1880,7 +1893,7 @@ function salesCard(r){
       <div class="sub" style="margin:4px 0 0;font-size:12px"><b>Size ${esc(sales.size)}: ${Number(h.stock)||0} pair${h.stock>1?'s':''}</b> · ${esc(codes)}</div>
     </div></div>`;
 }
-$('#navSales').onclick=async()=>{ showView('sales'); renderSales(); if(!cachedProducts){ await loadClient(); renderSales(); } };
+$('#navSales').onclick=async()=>{ showView('sales'); renderSales(); if(!cachedProducts){ await loadClient(); if(cachedProducts) renderSales(); } };
 
 /* =====================================================================
    CLIENT — load in-stock, cache, search / sort / filter
@@ -1910,10 +1923,16 @@ async function loadClient(){
       }catch(snapErr){
         // Fallback: nothing published yet (first run before any import/publish) — direct Firestore query.
         try{
-          const snap=await db.collection(COL).where('inStock','==',true).get();
+          // 'server': without internet a normal read returns an empty list instead of an error.
+          const snap=await db.collection(COL).where('inStock','==',true).get({source:'server'});
           cachedProducts=snap.docs.map(d=>({id:d.id,...d.data()}));
           saveClientCache({t:Date.now(),d:cachedProducts});
-        }catch(e){ console.error(e); cachedProducts=SAMPLE.slice(); previewMode=true; }
+        }catch(e){ // never show made-up shoes to a customer
+          console.error(e); const msg='<div class="state"><h3>Could not load the catalog</h3>Check your internet and try again.<br><button class="btn primary loadRetry" style="margin-top:12px">Try again</button></div>';
+          box.innerHTML=msg; $('#salesStep').innerHTML=msg;
+          $$('.loadRetry').forEach(b=>b.onclick=async()=>{ box.innerHTML='<div class="state"><div class="spinner"></div>Loading products…</div>'; await loadClient(); if(cachedProducts) renderSales(); });
+          return;
+        }
       }
     } else { cachedProducts=SAMPLE.slice(); previewMode=true; }
   }
