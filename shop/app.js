@@ -1,5 +1,5 @@
 /* SR Shoes shop app. Step 1: staff logins and purchase entry. The database rules in firestore-shop.rules do the real protecting. */
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
 firebase.initializeApp({ apiKey: 'AIzaSyBtt5-5BfxTLUxjGWwS1kSGxY6d6heF0ng', authDomain: 'sr-shoes.firebaseapp.com', projectId: 'sr-shoes', messagingSenderId: '80079081348', appId: '1:80079081348:web:508c19766d6bdf5fbf57d1' });
 const LOCAL = location.hostname === 'localhost'; // tests only: a local copy of the database, never the real one
 const auth = firebase.auth(), db = firebase.firestore();
@@ -158,7 +158,7 @@ async function staffForm(p){
   const f = { name: p ? p.name : '', username: p ? p.username : '', role: p ? p.role : 'counter', active: p ? p.active : true, pin: '', pin2: '', day: false };
   const day = p && p.buyUntil && p.buyUntil.toMillis() > Date.now();
   const v = await ask(`<h2>${p ? esc(p.name) : 'Add staff'}</h2><div class="grid"><label>Full name<input data-k="name" value="${esc(f.name)}" required></label>
-    <label>User ID (short, no spaces)<input data-k="username" value="${esc(f.username)}" ${p ? 'disabled' : ''} autocapitalize="none" pattern="[a-z0-9]{3,20}" title="3 to 20 small letters or numbers"></label>
+    <label>User ID (short, no spaces)<input data-k="username" value="${esc(f.username)}" ${p ? 'disabled' : ''} autocapitalize="none" pattern="[a-z0-9]{3,20}" title="3 to 20 small letters or numbers" required></label>
     <label>Role<select data-k="role">${Object.entries(ROLE).filter(([k]) => k !== 'owner').map(([k, n]) => `<option value="${k}" ${k === f.role ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <label>${p ? 'New PIN (leave empty to keep)' : '6-digit PIN'}<input data-k="pin" type="password" inputmode="numeric" pattern="\\d{6}" title="6 digits" autocomplete="new-password" ${p ? '' : 'required'}></label>
     <label>PIN again<input data-k="pin2" type="password" inputmode="numeric" autocomplete="new-password"></label></div>
@@ -340,7 +340,7 @@ function totals(){
   const foot = msg + (W.length ? `<div class="box">${W.map(esc).join('<br>')}</div>` : '') + `<div class="row">${btn}<button id="sd">Save draft</button><span style="flex:1"></span><button class="danger link" id="dd">Delete entry</button></div>`;
   if ($('#foot').dataset.html === foot) return; $('#foot').dataset.html = foot; $('#foot').innerHTML = foot;
   $('#sd').onclick = e => busy(e.target, async () => { await saveDraft(); toast('Draft saved'); go('purchases'); });
-  $('#dd').onclick = async () => { if (!await sure('Delete this entry? This can’t be undone.', 'Delete')) return; await busy(null, async () => { const b = db.batch(); b.delete(col('drafts').doc(D.id)); if (E.count) b.delete(col('counts').doc(D.id)); b.delete(col('photos').doc(D.id)); b.set(col('log').doc(), log('draft', 'Deleted unsaved purchase: ' + (D.supplierName || 'no supplier') + ' bill ' + D.billNo)); clearTimeout(kt); kt = 0; await b.commit(); D = null; go('purchases'); }); };
+  $('#dd').onclick = async () => { if (!await sure('Delete this entry? This can’t be undone.', 'Delete')) return; await busy(null, async () => { const b = db.batch(); ['drafts', 'counts', 'approvals', 'photos'].forEach(n => b.delete(col(n).doc(D.id))); b.set(col('log').doc(), log('draft', 'Deleted unsaved purchase: ' + (D.supplierName || 'no supplier') + ' bill ' + D.billNo)); clearTimeout(kt); kt = 0; await b.commit(); D = null; go('purchases'); }); };
   if ($('#send')) $('#send').onclick = e => busy(e.target, sendCount);
   if ($('#resend')) $('#resend').onclick = e => busy(e.target, async () => { await col('counts').doc(D.id).delete(); await sendCount(); });
   if ($('#recall')) $('#recall').onclick = e => busy(e.target, async () => { await col('counts').doc(D.id).delete(); toast('You can change the entry now'); });
@@ -377,7 +377,7 @@ async function post(btn){
       const pref = col('purchases').doc(d.id), bkey = C.billKey(d.supplierId, d.billNo, d.billDate), bk = col('billkeys').doc(bkey), cr = col('counters').doc('main');
       const flat = d.articles.flatMap(a => a.rows.map(r => { const bag = a.type === 'Carry bags'; return { a, r, bag, k: bag ? '' : C.itemKey(a, r.colours), code: bag ? 'BAG' : r.code || '' }; }));
       const keys = [...new Set(flat.map(z => z.k).filter(Boolean))];
-      const [ps, bs, cs, ...ks] = await Promise.all([tx.get(pref), tx.get(bk), tx.get(cr), ...keys.map(k => tx.get(col('itemkeys').doc(k)))]);
+      const [ps, bs, cs, cnt, apr, ...ks] = await Promise.all([tx.get(pref), tx.get(bk), tx.get(cr), tx.get(col('counts').doc(d.id)), tx.get(col('approvals').doc(d.id)), ...keys.map(k => tx.get(col('itemkeys').doc(k)))]);
       if (ps.exists) throw { message: 'This purchase is already saved' };
       if (bs.exists) throw { message: 'This supplier’s bill number is already entered. Check the bill' };
       const n = cs.exists ? cs.data() : { purchase: 1000, item: 1000, barcode: 10000000 }; n.purchase++;
@@ -410,6 +410,9 @@ async function post(btn){
         tx.set(col('items').doc(code), now[code]); tx.set(col('costs').doc(code), { ...k, h: FV.arrayUnion({ p: rec.no, c: one, t: Date.now() }), lastPurchase: d.id }, { merge: true }); });
       keys.filter(k => !known.has(k)).forEach(k => tx.set(col('itemkeys').doc(k), { code: codeOf[k], purchase: d.id }));
       tx.delete(col('drafts').doc(d.id));
+      // A count or question nobody answered is no longer needed; it must not stay on anyone's list.
+      if (cnt.exists && cnt.data().status === 'waiting') tx.delete(cnt.ref);
+      if (apr.exists && apr.data().status === 'asked') tx.delete(apr.ref);
       const notes = [own && !hasCount ? 'saved by the owner without a box count' : '', reason ? 'did not match the paper bill: ' + reason : '', repeat ? 'same bill number exists in another year' : ''].filter(Boolean);
       tx.set(col('log').doc('p_' + d.id), log('purchase', `${rec.no}: ${rec.supplierName}, bill ${rec.billNo}, ${rec.pairs} pairs, ${C.money(rec.paperTotal)}${notes.length ? ' (' + notes.join('; ') + ')' : ''}`, { ref: d.id, no: rec.no, costs: avg }));
       if (prices.length) tx.set(col('log').doc(), log('price', `${prices.length} new or changed selling price${prices.length > 1 ? 's' : ''} in ${rec.no}`, { prices }));
@@ -517,7 +520,8 @@ VIEWS.approvals = async () => {
   $$('[data-ph]').forEach(b => b.onclick = () => busy(b, async () => { const p = await col('photos').doc(b.dataset.ph).get(); if (p.exists) ask(`<img src="${esc(p.data().img)}" alt="Supplier bill" style="max-width:100%"><button value="">Close</button>`); }));
 };
 VIEWS.today = async day => {
-  day = day || today(); const s = await col('log').where('day', '==', day).get(), L = s.docs.map(d => d.data()).sort((a, b) => b.at.toMillis() - a.at.toMillis());
+  day = day || today(); const from = new Date(day + 'T00:00:00+05:30'); // by the server's time, so a wrong date on a PC can't hide a line
+  const s = await col('log').where('at', '>=', from).where('at', '<', new Date(+from + 864e5)).orderBy('at', 'desc').get(), L = s.docs.map(d => d.data({ serverTimestamps: 'estimate' }));
   // Cost against the purchase before this one. Only the owner's screen can read costs.
   const codes = [...new Set(L.flatMap(l => (l.costs || []).map(x => x.code)))], H = {}; (await Promise.all(codes.map(x => col('costs').doc(x).get()))).forEach(d => H[d.id] = d.exists ? d.data().h || [] : []);
   L.forEach(l => l.up = (l.costs || []).map(x => { const h = H[x.code].slice().sort((a, b) => a.t - b.t), i = h.findIndex(z => z.p === l.no), was = i > 0 ? h[i - 1].c : 0; return { ...x, was }; }).filter(x => x.was && x.cost > x.was * 1.1));

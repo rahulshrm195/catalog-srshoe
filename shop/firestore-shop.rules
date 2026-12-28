@@ -85,6 +85,8 @@
       // okRev is the exact entry the owner saw and said yes to. Only the owner can set it.
       allow update: if erpOwner() || (erpBuyer() && request.resource.data.status == 'asked' && !('okRev' in request.resource.data)
         && !exists(/databases/$(database)/documents/erp_purchases/$(id)));
+      // Goes away with an unsaved entry. An approval used for a saved purchase stays for good.
+      allow delete: if erpBuyer() && !exists(/databases/$(database)/documents/erp_purchases/$(id));
     }
     match /erp_purchases/{id} {
       function p() { return request.resource.data; }
@@ -110,6 +112,7 @@
         return p().billKey == billKey()
           && getAfter(/databases/$(database)/documents/erp_billkeys/$(p().billKey)).data.purchase == id
           && existsAfter(/databases/$(database)/documents/erp_purchase_costs/$(id))
+          && !exists(/databases/$(database)/documents/erp_log/$('p_' + id))
           && existsAfter(/databases/$(database)/documents/erp_log/$('p_' + id));
       }
       allow read: if erpBuyer() || erpBooks();
