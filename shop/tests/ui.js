@@ -80,6 +80,14 @@ const shots=process.env.SHOTS||__dirname+'/shots';fs.mkdirSync(shots,{recursive:
  for(const o of[{disc:'125',discType:'%',freight:'10',paperTotal:'10'},{freight:'-5'},{paperTotal:'1600xyz'},{paperPairs:'2.5'}]){await small('S2',['Zed 10'],o);await shop.locator('text=Still to fill').waitFor();a.equal(await shop.locator('#post').count(),0)}
  await shop.evaluate(()=>{D=null});await shop.click('#hm');await shop.click('[data-go=today]');await shop.locator('text=went up by more than 10%').waitFor();a.match(await shop.locator('.box.b').first().textContent(),/S1002.*712.57.*800/);a.match(await shop.textContent('#app'),/without a box count/);await shop.screenshot({path:shots+'/up.png'});
  console.log('7b one code per item, bad numbers refused, cost rise shown to owner');
+ // nothing may stay behind on the owner's or counter's list, and a wrong PC date must not hide a line
+ const ids=async(c,st)=>(await docs(c)).filter(x=>x.status===st).map(x=>x.billNo);
+ const pend=async no=>{await small(no,['Zed 10'],{paperTotal:'800',paperPairs:'1'});await shop.evaluate(async()=>{await saveDraft();await col('counts').doc(D.id).set({status:'waiting',rev:C.goodsRev(D),sentBy:me.staffId,sentByName:'x',sentAt:FV.serverTimestamp(),supplier:'s',billNo:D.billNo,rows:[]});await col('approvals').doc(D.id).set({status:'asked',rev:'old',billNo:D.billNo,supplier:'s',reason:'r',byName:'x',pairs:1,paperPairs:1,paperTotal:1,calcTotal:1});await go('entry')})};
+ await pend('L1');await shop.locator('#dd').click();await shop.click('dialog button.main');await shop.locator('h1',{hasText:'Purchases'}).waitFor();
+ await pend('L2');await shop.click('#post');await shop.click('dialog button.main');await shop.locator('h1',{hasText:'Stickers'}).waitFor();
+ const left=[...await ids('erp_counts','waiting'),...await ids('erp_approvals','asked')];
+ await shop.evaluate(()=>col('log').doc().set({...log('x','Wrong date line'),day:'2020-01-01'}));await shop.click('#hm');await shop.click('[data-go=today]');await shop.locator('h1',{hasText:'Day'}).waitFor();const seen=await shop.locator('text=Wrong date line').count();
+ a.deepEqual([left,seen],[[],1]);console.log('7d nothing left behind on lists, wrong PC date hides nothing');
  a.equal(await shop.evaluate(()=>viewSubs.length),0);await shop.click('#hm');await shop.click('[data-go=purchases]');await shop.fill('#fb','tf 002');await shop.click('#pf button');await shop.waitForFunction(()=>document.querySelectorAll('#pl [data-go]').length===1);await shop.locator('[data-go=purchase]').first().click();await shop.locator('text=Real cost').waitFor();
  await shop.evaluate(()=>{window.LOCK_MS=500});await shop.locator('text=Locked after 2 minutes').waitFor();console.log('8 auto-lock works');await shop.screenshot({path:shots+'/login.png'});
  console.log('page errors:',errs.filter(e=>!/400|permission|Wrong|403/.test(e)));await b.close();
