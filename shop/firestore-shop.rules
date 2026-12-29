@@ -463,6 +463,11 @@
       allow read: if erpHere();
       allow write: if erpOwner();
     }
+    // Monthly sale target: one document a month, "2027-01".
+    match /erp_targets/{month} {
+      allow read: if erpBooks();
+      allow create, update: if erpOwner() && month.matches('[0-9]{4}-[0-9]{2}') && request.resource.data.amount is number && request.resource.data.amount > 0;
+    }
     // Activity log: everyone can add their own lines, only the owner reads, nobody can change it.
     match /erp_log/{id} {
       allow read: if erpOwner();
