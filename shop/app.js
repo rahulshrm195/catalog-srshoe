@@ -1,5 +1,5 @@
 /* SR Shoes shop app: staff logins and purchase entry (billing is in bill.js). The database rules in firestore-shop.rules do the real protecting. */
-const VERSION = '0.7.0';
+const VERSION = '0.8.0';
 firebase.initializeApp({ apiKey: 'AIzaSyBtt5-5BfxTLUxjGWwS1kSGxY6d6heF0ng', authDomain: 'sr-shoes.firebaseapp.com', projectId: 'sr-shoes', messagingSenderId: '80079081348', appId: '1:80079081348:web:508c19766d6bdf5fbf57d1' });
 const LOCAL = location.hostname === 'localhost'; // tests only: a local copy of the database, never the real one
 const auth = firebase.auth(), db = firebase.firestore();
@@ -53,11 +53,11 @@ function loginScreen(err){
       busy($('button.main', f), async () => {
         let email = u; const pc = store.get('device') && !u.includes('@'); if (pc && !navigator.onLine) return offlineLogin(u, p);
         try {
-        if (!u.includes('@')){ const s = await timeout(col('logins').doc(u).get(), 8000); if (!s.exists) throw { message: 'Wrong user ID or PIN' }; email = s.data().email; }
+        if (!u.includes('@')){ const s = await timeout(col('logins').doc(u).get(), 8000); if (!s.exists) throw { message: 'Wrong user ID or PIN', wrong: true }; email = s.data().email; }
         // A shop PC forgets the login when the browser closes; the owner's own phone stays logged in.
         await auth.setPersistence(firebase.auth.Auth.Persistence[u.includes('@') && !store.get('device') ? 'LOCAL' : 'SESSION']);
         loginScreen.u = u; loginScreen.key = pc ? { u, email, p } : null; await auth.signInWithEmailAndPassword(email, p);
-        } catch (e){ if (pc && noNet(e)) return offlineLogin(u, p); throw e; }
+        } catch (e){ if (pc && noNet(e)) return offlineLogin(u, p); if (e.wrong || /^auth\/(invalid|wrong|user|too-many)/.test(e.code || '')) badLogin(u, e.code === 'auth/too-many-requests'); throw e; }
       }); };
   };
   draw();
@@ -102,8 +102,8 @@ setInterval(() => { if (me && store.get('device') && Date.now() - last > (window
 const listen = (q, fn) => subs.push(q.onSnapshot(fn, e => console.warn('listen', e.code)));
 async function start(){
   await billStart().catch(e => console.warn('billing', e.message));
-  if (me.offline){ lists = JSON.parse(JSON.stringify(C.LISTS)); people = {}; (await Box.meta('people') || []).forEach(p => people[p.uid] = p); header(); return go('home'); }
-  await connect(); go('home');
+  if (me.offline){ lists = JSON.parse(JSON.stringify(C.LISTS)); people = {}; (await Box.meta('people') || []).forEach(p => people[p.uid] = p); header(); noteLogin(); return go('home'); }
+  await connect(); noteLogin(); go('home');
 }
 async function connect(){
   const jobs = [col('users').get().then(s => { people = {}; s.forEach(d => people[d.id] = { uid: d.id, ...d.data() }); }), col('lists').get().then(s => { lists = JSON.parse(JSON.stringify(C.LISTS)); s.forEach(d => lists[d.id] = d.data().items); })];
@@ -118,7 +118,7 @@ async function connect(){
 const loadSuppliers = () => col('suppliers').get().then(s => { suppliers = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => a.name.localeCompare(b.name)); });
 function header(){
   const h = $('#top'); if (!me) return; h.classList.remove('hidden');
-  h.innerHTML = `<b>SR Shoes</b><button class="link" id="hm">Home</button><span class="sp"></span>${netTag()}<span class="small">${esc(me.name)} · ${ROLE[me.role]}</span><button id="lk">Lock</button>`;
+  h.innerHTML = `<b>SR Shoes</b>${LIVE ? '' : '<span class="tag w">TRIAL</span>'}<button class="link" id="hm">Home</button><span class="sp"></span>${netTag()}<span class="small">${esc(me.name)} · ${ROLE[me.role]}</span><button id="lk">Lock</button>`;
   $('#hm').onclick = () => go('home'); $('#lk').onclick = lock;
 }
 let view = 'home';
@@ -136,6 +136,7 @@ function home(){
   app.innerHTML = `<h1>Hello ${esc(me.name.split(' ')[0])}</h1><p class="muted">${nice(today())}</p><div class="tiles">
     ${canBill() ? t('billing', 'Billing', 'Make a bill') : ''}${t('bills', 'Bills', 'Find, exchange, print again')}
     ${dayTiles(t)}
+    ${can.owner() ? t('watch', 'Security and exceptions', 'Cancelled bills, discounts, cash, logins', badge.n) + t('sibi', 'Compare with SiBi', 'Check each day against SiBi') : ''}
     ${can.books() ? t('perf', 'Shop performance', 'Target, sales, busy hours, salesmen') : ''}
     ${can.owner() ? t('approvals', 'Approvals', 'Discounts, returns, advances, purchases', approvals.length + discs.length + cashAsks.filter(x => x.status === 'asked').length) : ''}
     ${can.buy() || can.books() ? t('orders', 'Orders to suppliers', 'What was ordered, what came', orderBadge()) : ''}
@@ -144,7 +145,7 @@ function home(){
     ${me.role !== 'accountant' ? t('stock', 'Items and stock', 'Items bought in this app') : ''}
     ${can.buy() || can.books() ? t('suppliers', 'Suppliers', can.owner() ? 'Add and edit' : 'Names and details') : ''}
     ${can.owner() ? t('today', 'Today’s list', 'New prices, payments, shoes to check') + t('staff', 'Staff and shop PC', 'Logins, roles, PINs') : ''}</div>
-    <p class="muted small">Trial version ${VERSION}. SiBi, Hisab and the catalog keep running as usual; nothing here changes them.</p>`;
+    <p class="muted small">Trial version ${VERSION}. SiBi, Hisab and the catalog keep running as usual; nothing here changes them.</p>`; watchBadge();
 }
 VIEWS.home = home;
 document.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go, b.dataset.arg); });
@@ -160,14 +161,14 @@ VIEWS.staff = async () => {
       <td>${p.active ? '<span class="tag">On</span>' : '<span class="tag b">Off</span>'}</td><td class="right">${p.uid === me.uid ? '' : `<button class="link" data-ed="${p.uid}">Change</button>`}</td></tr>`).join('')}</table></div></div>
     <div class="card"><h2>Shop PC</h2><p class="muted">Staff can log in only on a computer you approve here.</p>
     ${mine ? '<div class="box g">This computer is approved as a shop PC.</div>' : '<button class="main" id="pc">Approve this computer as the shop PC</button>'}
-    <table>${dv.docs.map(d => `<tr><td>${esc(d.data().name)}</td><td class="muted small">since ${when(d.data().at)}</td><td>${d.data().active ? '<span class="tag">On</span>' : '<span class="tag b">Off</span>'}</td><td class="right"><button class="link" data-dv="${d.id}" data-on="${d.data().active ? 1 : ''}">${d.data().active ? 'Switch off' : 'Switch on'}</button></td></tr>`).join('')}</table></div>${shopCard(mine)}`; shopButtons();
+    <table>${dv.docs.map(d => `<tr><td>${esc(d.data().name)}</td><td class="muted small">since ${when(d.data().at)}</td><td>${d.data().active ? '<span class="tag">On</span>' : '<span class="tag b">Off</span>'}</td><td class="right"><button class="link" data-dv="${d.id}" data-on="${d.data().active ? 1 : ''}">${d.data().active ? 'Switch off' : 'Switch on'}</button></td></tr>`).join('')}</table></div>${shopCard(mine)}${backupCard()}`; shopButtons(); $('#bu').onclick = e => busy(e.target, backup);
   $('#add').onclick = () => staffForm();
   $$('[data-ed]').forEach(b => b.onclick = () => staffForm(people[b.dataset.ed]));
-  $$('[data-dv]').forEach(b => b.onclick = () => busy(b, async () => { await col('devices').doc(b.dataset.dv).update({ active: !b.dataset.on }); go('staff'); }));
+  $$('[data-dv]').forEach(b => b.onclick = () => busy(b, async () => { const w = db.batch(), d = dv.docs.find(x => x.id === b.dataset.dv); w.update(d.ref, { active: !b.dataset.on }); w.set(col('log').doc(), log('device', `Computer “${d.data().name}” was switched ${b.dataset.on ? 'off' : 'on'}`)); await w.commit(); go('staff'); }));
   if ($('#pc')) $('#pc').onclick = async () => {
     let name = 'Counter PC'; const v = await ask(`<h2>Approve this computer</h2><p class="muted">Do this only on the PC in the shop, not on your own phone or laptop.</p><label>Name<input id="dn" value="Counter PC"></label><div class="row" style="margin-top:14px"><button class="main" value="yes">Approve</button><button value="">Cancel</button></div>`, d => $('#dn', d).oninput = e => name = e.target.value);
     if (!v) return; const id = [...crypto.getRandomValues(new Uint8Array(24))].map(b => b.toString(16).padStart(2, '0')).join('');
-    await busy(null, async () => { await col('devices').doc(id).set({ name: name.trim() || 'Counter PC', active: true, at: FV.serverTimestamp() }); store.set('device', id); toast('Approved'); go('staff'); });
+    await busy(null, async () => { const w = db.batch(), n = name.trim() || 'Counter PC'; w.set(col('devices').doc(id), { name: n, active: true, at: FV.serverTimestamp() }); w.set(col('log').doc(), log('device', `Computer “${n}” was approved`)); await w.commit(); store.set('device', id); toast('Approved'); go('staff'); });
   };
 };
 /* A new login is made through a second connection so the owner stays logged in. A forgotten PIN gets a new login account for the same person. */
@@ -704,7 +705,7 @@ VIEWS.approvals = async () => {
 };
 VIEWS.today = async day => {
   day = day || today(); const from = new Date(day + 'T00:00:00+05:30'); // by the server's time, so a wrong date on a PC can't hide a line
-  const s = await col('log').where('at', '>=', from).where('at', '<', new Date(+from + 864e5)).orderBy('at', 'desc').get(), L = s.docs.map(d => d.data({ serverTimestamps: 'estimate' }));
+  const s = await col('log').where('at', '>=', from).where('at', '<', new Date(+from + 864e5)).orderBy('at', 'desc').get(), L = s.docs.map(d => d.data({ serverTimestamps: 'estimate' })).filter(l => !['login', 'review', 'sibi'].includes(l.type));
   // Cost against the purchase before this one. Only the owner's screen can read costs.
   const codes = [...new Set(L.flatMap(l => (l.costs || []).map(x => x.code)))], H = {}; (await Promise.all(codes.map(x => col('costs').doc(x).get()))).forEach(d => H[d.id] = d.exists ? d.data().h || [] : []);
   L.forEach(l => l.up = (l.costs || []).map(x => { const h = H[x.code].slice().sort((a, b) => a.t - b.t), i = h.findIndex(z => z.p === l.no), was = i > 0 ? h[i - 1].c : 0; return { ...x, was }; }).filter(x => x.was && x.cost > x.was * 1.1));
