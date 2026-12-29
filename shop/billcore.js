@@ -78,7 +78,17 @@ function autoBags(lines){
 }
 /* Fingerprint of what the owner says yes to: shoes, quantities and discounts. */
 const billMark = b => C.hash(JSON.stringify([b.lines.map(l => [l.code, l.bar, l.name, l.size, l.rate, l.qty, num(l.disc), l.discType]), num(b.disc), b.discType, taken(b).map(l => [l.k, l.take, l.p, l.cond]), b.back ? [b.back.no, b.back.old] : [], settle(b).give, settle(b).y.due, b.mobile]));
+/* A bill that counts in sales, stock and cash. "dup": its SiBi number was already on another bill, so it is kept for the owner and counted nowhere. */
+const counts = b => !b.cancelled && !b.dup;
+/* Who may make bills. Owner always; purchase staff only when the owner ticks it; accountant and stock counting staff never. The database rules say the same. */
+const mayBill = p => !!p && (p.role === 'owner' || (['manager', 'counter', 'purchase'].includes(p.role) && (p.bills === undefined || p.bills === null ? p.role !== 'purchase' : p.bills === true)));
+const NIL = { cash: 0, upi: 0, note: 0, due: 0 };
+/* What is stored for such a bill: every figure that anything adds up is zero, and the whole bill is kept inside "dup". */
+function uncounted(b, of, reason){
+  return { uid: b.uid, rev: b.rev, no: b.no, series: b.series, seq: b.seq, device: b.device, by: b.by, byName: b.byName, sm: '', smName: '', mobile: '', name: '', from: b.from, lines: [{ id: 'x', code: '', bar: '', name: 'Not counted', size: '', qty: 1, rate: 0, mrp: 0, off: 0, share: 0, net: 0 }], pairs: 1, gross: 0, off: 0, billOff: 0, roundOff: 0, total: 0, maxOff: 0,
+    pay: { ...NIL, mode: '', card: 0, received: 0, change: 0, ref: '', uref: '', noteNo: '', noteUntil: '' }, give: { ...NIL }, can: {}, bags: {}, sold: {}, gone: [], madeAt: b.madeAt, day: b.day, offline: !!b.offline, sibi: '', sibiKey: '', dup: { of, reason, sibi: b.sibi || '', key: b.sibiKey || '', bill: b } };
+}
 const upiLink = (id, amount, note) => `upi://pay?pa=${encodeURIComponent(id).replace('%40', '@')}&pn=${encodeURIComponent('SR Shoes')}&am=${amount.toFixed(2)}&cu=INR&tn=${encodeURIComponent(note)}`;
-const api = { RETURN_DAYS, NOTE_DAYS, taken, backTotal, settle, canReturn, daysBetween, addDays, ownerNeeds, LIMIT, calcBill, calcPay, billProblems, autoBags, billMark, upiLink };
+const api = { RETURN_DAYS, NOTE_DAYS, taken, backTotal, settle, canReturn, daysBetween, addDays, ownerNeeds, LIMIT, calcBill, calcPay, billProblems, autoBags, billMark, upiLink, counts, mayBill, uncounted };
 if (typeof module !== 'undefined') module.exports = api; else root.Bill = api;
 })(this);

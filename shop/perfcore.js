@@ -23,7 +23,7 @@ function facts(b, costs){
 const rates = f => ({ perBill: f.bills ? r2(f.pairs / f.bills) : 0, bill: f.bills ? r2(f.sale / f.bills) : 0, pair: f.pairs > 0 ? r2(f.sale / f.pairs) : 0 });
 /* from: who sold the old bill a pair came back from, { bill no: { sm, smName } }. The return comes off that salesman, not off the one who served it. */
 function month(m, bills, { costs, from = {}, series } = {}){
-  const live = bills.filter(b => !b.cancelled && (!series || b.series === series) && b.day.slice(0, 7) === m), days = {}, men = {}, hours = {}, total = zero(); datesOf(m).forEach(d => days[d] = zero());
+  const live = bills.filter(b => !b.cancelled && !b.dup && !b.noSibi && (!series || b.series === series) && b.day.slice(0, 7) === m), days = {}, men = {}, hours = {}, total = zero(); datesOf(m).forEach(d => days[d] = zero());
   const man = (id, name) => men[id] = men[id] || { id, name, ...zero() }, own = {}; live.forEach(b => own[b.no] = b);
   live.forEach(b => { const f = facts(b, costs); add(days[b.day], f); add(total, f);
     const h = new Date(Date.parse(b.madeAt) + 19800000).getUTCHours(); if (f.bills){ const x = hours[h] = hours[h] || { bills: 0, sale: 0 }; x.bills++; x.sale = r2(x.sale + b.total); }

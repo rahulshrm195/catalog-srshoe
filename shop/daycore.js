@@ -13,7 +13,7 @@ const countNotes = n => r2(NOTES.reduce((s, x) => s + x * (parseInt(n[x], 10) ||
 const sum = (L, f) => r2(L.reduce((s, x) => s + f(x), 0));
 /* bills: whose cash went into this day. undone: bills cancelled during this day, also ones made earlier. entries: cash book lines of this day. */
 function daySums({ bills, undone, entries, open }){
-  const paid = entries.filter(e => e.status === 'paid'), live = bills.filter(b => !b.cancelled), back = live.filter(b => b.back), cashOnly = paid.filter(e => e.mode === 'Cash'), by = (L, t) => sum(L.filter(e => e.type === t), e => e.amount);
+  const paid = entries.filter(e => e.status === 'paid'), live = bills.filter(b => !b.cancelled && !b.dup), back = live.filter(b => b.back), cashOnly = paid.filter(e => e.mode === 'Cash'), by = (L, t) => sum(L.filter(e => e.type === t), e => e.amount);
   const got = k => r2(sum(bills, b => b.pay[k] - (b.give[k] || 0)) - sum(undone, b => b.pay[k] - (b.give[k] || 0)));
   const kinds = {}; Object.keys(KINDS).forEach(t => kinds[t] = by(cashOnly, t)); const fixIn = sum(cashOnly.filter(e => e.type === 'fix'), e => e.dir === 'in' ? e.amount : -e.amount); kinds.fix = fixIn;
   const cash = got('cash'), cashIn = r2(kinds.udhaar + kinds.added + kinds.home + kinds.other), cashOut = r2(kinds.expense + kinds.supplier + kinds.advance + kinds.salary + kinds.owner + kinds.bank), other = m => sum(paid.filter(e => e.type === 'udhaar' && e.mode === m), e => e.amount);

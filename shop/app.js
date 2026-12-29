@@ -1,5 +1,5 @@
 /* SR Shoes shop app: staff logins and purchase entry (billing is in bill.js). The database rules in firestore-shop.rules do the real protecting. */
-const VERSION = '0.8.0';
+const VERSION = '0.9.0';
 firebase.initializeApp({ apiKey: 'AIzaSyBtt5-5BfxTLUxjGWwS1kSGxY6d6heF0ng', authDomain: 'sr-shoes.firebaseapp.com', projectId: 'sr-shoes', messagingSenderId: '80079081348', appId: '1:80079081348:web:508c19766d6bdf5fbf57d1' });
 const LOCAL = location.hostname === 'localhost'; // tests only: a local copy of the database, never the real one
 const auth = firebase.auth(), db = firebase.firestore();
@@ -13,7 +13,7 @@ const today = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10); 
 const when = t => t && t.toDate ? t.toDate().toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
 const nice = d => d ? new Date(d + 'T00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
 const rid = () => crypto.getRandomValues(new Uint32Array(2)).reduce((s, n) => s + n.toString(36), '');
-const ROLE = { owner: 'Owner', manager: 'Manager', counter: 'Counter staff', purchase: 'Purchase staff', accountant: 'Accountant' };
+const ROLE = { owner: 'Owner', manager: 'Manager', counter: 'Counter staff', purchase: 'Purchase staff', stock: 'Stock counting staff', accountant: 'Accountant' };
 
 let me = null, subs = [], people = {}, lists = {}, suppliers = [], catalog = null, items = null, categories = C.CATEGORIES;
 let counts = [], approvals = [], D = null;
@@ -134,7 +134,7 @@ function home(){
   const t = (v, name, text, n) => `<button class="tile" data-go="${v}"><b>${name}${n ? `<span class="badge">${n}</span>` : ''}</b><span>${text}</span></button>`;
   if (me.offline){ app.innerHTML = `<h1>Hello ${esc(me.name.split(' ')[0])}</h1><div class="box">No internet. You can make bills; they are sent by themselves when the internet is back.</div><div class="tiles">${canBill() ? t('billing', 'Billing', 'Make a bill') : ''}${t('bills', 'Bills', 'Bills made on this PC')}</div>`; return; }
   app.innerHTML = `<h1>Hello ${esc(me.name.split(' ')[0])}</h1><p class="muted">${nice(today())}</p><div class="tiles">
-    ${canBill() ? t('billing', 'Billing', 'Make a bill') : ''}${t('bills', 'Bills', 'Find, exchange, print again')}
+    ${canBill() ? t('billing', 'Billing', 'Make a bill') : ''}${Bill.mayBill(me) || can.books() ? t('bills', 'Bills', 'Find, exchange, print again') : ''}
     ${dayTiles(t)}
     ${can.owner() ? t('watch', 'Security and exceptions', 'Cancelled bills, discounts, cash, logins', badge.n) + t('sibi', 'Compare with SiBi', 'Check each day against SiBi') : ''}
     ${can.books() ? t('perf', 'Shop performance', 'Target, sales, busy hours, salesmen') : ''}
@@ -142,7 +142,7 @@ function home(){
     ${can.buy() || can.books() ? t('orders', 'Orders to suppliers', 'What was ordered, what came', orderBadge()) : ''}
     ${can.buy() ? t('purchases', 'Purchases', 'Enter supplier bills, print stickers') : can.books() ? t('purchases', 'Purchases', 'Supplier bills entered') : ''}
     ${me.role !== 'accountant' ? t('counting', 'Count boxes', 'Check pairs received', myCounts().length) : ''}
-    ${me.role !== 'accountant' ? t('stock', 'Items and stock', 'Items bought in this app') : ''}
+    ${me.role !== 'accountant' ? t('stock', 'Items and stock', 'Items bought in this app') : ''}${can.owner() ? t('oldstock', 'Old stock from SiBi', 'Bring in stock with its old stickers') : ''}
     ${can.buy() || can.books() ? t('suppliers', 'Suppliers', can.owner() ? 'Add and edit' : 'Names and details') : ''}
     ${can.owner() ? t('today', 'Today’s list', 'New prices, payments, shoes to check') + t('staff', 'Staff and shop PC', 'Logins, roles, PINs') : ''}</div>
     <p class="muted small">Trial version ${VERSION}. SiBi, Hisab and the catalog keep running as usual; nothing here changes them.</p>`; watchBadge();
@@ -157,11 +157,11 @@ VIEWS.staff = async () => {
   const L = Object.values(people).filter(p => !p.replaced).sort((a, b) => a.name.localeCompare(b.name)), dev = store.get('device');
   const mine = dev && dv.docs.some(d => d.id === dev && d.data().active);
   app.innerHTML = `<h1>Staff and shop PC</h1><div class="card"><div class="row"><h2>Staff logins</h2><span style="flex:1"></span><button class="main" id="add">Add staff</button></div>
-    <div class="scroll"><table><tr><th>Name</th><th>User ID</th><th>Role</th><th>Status</th><th></th></tr>${L.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.username || '–')}</td><td>${ROLE[p.role]}${p.buyUntil && p.buyUntil.toMillis() > Date.now() ? ' <span class="tag">Purchase today</span>' : ''}</td>
+    <div class="scroll"><table><tr><th>Name</th><th>User ID</th><th>Role</th><th>Status</th><th></th></tr>${L.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.username || '–')}</td><td>${ROLE[p.role]}${p.role !== 'accountant' && !Bill.mayBill(p) ? ' <span class="tag w">No billing</span>' : ''}${p.buyUntil && p.buyUntil.toMillis() > Date.now() ? ' <span class="tag">Purchase today</span>' : ''}</td>
       <td>${p.active ? '<span class="tag">On</span>' : '<span class="tag b">Off</span>'}</td><td class="right">${p.uid === me.uid ? '' : `<button class="link" data-ed="${p.uid}">Change</button>`}</td></tr>`).join('')}</table></div></div>
     <div class="card"><h2>Shop PC</h2><p class="muted">Staff can log in only on a computer you approve here.</p>
     ${mine ? '<div class="box g">This computer is approved as a shop PC.</div>' : '<button class="main" id="pc">Approve this computer as the shop PC</button>'}
-    <table>${dv.docs.map(d => `<tr><td>${esc(d.data().name)}</td><td class="muted small">since ${when(d.data().at)}</td><td>${d.data().active ? '<span class="tag">On</span>' : '<span class="tag b">Off</span>'}</td><td class="right"><button class="link" data-dv="${d.id}" data-on="${d.data().active ? 1 : ''}">${d.data().active ? 'Switch off' : 'Switch on'}</button></td></tr>`).join('')}</table></div>${shopCard(mine)}${backupCard()}`; shopButtons(); $('#bu').onclick = e => busy(e.target, backup);
+    <table>${dv.docs.map(d => `<tr><td>${esc(d.data().name)}</td><td class="muted small">since ${when(d.data().at)}</td><td>${d.data().active ? '<span class="tag">On</span>' : '<span class="tag b">Off</span>'}</td><td class="right"><button class="link" data-dv="${d.id}" data-on="${d.data().active ? 1 : ''}">${d.data().active ? 'Switch off' : 'Switch on'}</button></td></tr>`).join('')}</table></div>${shopCard(mine)}${backupCard()}`; shopButtons(); $('#bu').onclick = e => busy(e.target, () => backup($('#bph').checked)); $('#bf2').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) busy(null, () => sendFile(f)); };
   $('#add').onclick = () => staffForm();
   $$('[data-ed]').forEach(b => b.onclick = () => staffForm(people[b.dataset.ed]));
   $$('[data-dv]').forEach(b => b.onclick = () => busy(b, async () => { const w = db.batch(), d = dv.docs.find(x => x.id === b.dataset.dv); w.update(d.ref, { active: !b.dataset.on }); w.set(col('log').doc(), log('device', `Computer “${d.data().name}” was switched ${b.dataset.on ? 'off' : 'on'}`)); await w.commit(); go('staff'); }));
@@ -180,26 +180,29 @@ async function makeAccount(username, pin){
   return { uid: r.user.uid, email };
 }
 async function staffForm(p){
-  const f = { name: p ? p.name : '', username: p ? p.username : '', role: p ? p.role : 'counter', active: p ? p.active : true, pin: '', pin2: '', day: false };
+  const f = { name: p ? p.name : '', username: p ? p.username : '', role: p ? p.role : 'counter', active: p ? p.active : true, pin: '', pin2: '', day: false }, dflt = r => ({ bills: Bill.mayBill({ role: r }), catalog: ['manager', 'purchase'].includes(r) }); Object.assign(f, dflt(f.role), p ? { bills: Bill.mayBill(p), catalog: p.catalog ?? dflt(p.role).catalog } : {});
   const day = p && p.buyUntil && p.buyUntil.toMillis() > Date.now();
   const v = await ask(`<h2>${p ? esc(p.name) : 'Add staff'}</h2><div class="grid"><label>Full name<input data-k="name" value="${esc(f.name)}" required></label>
     <label>User ID (short, no spaces)<input data-k="username" value="${esc(f.username)}" ${p ? 'disabled' : ''} autocapitalize="none" pattern="[a-z0-9]{3,20}" title="3 to 20 small letters or numbers" required></label>
     <label>Role<select data-k="role">${Object.entries(ROLE).filter(([k]) => k !== 'owner').map(([k, n]) => `<option value="${k}" ${k === f.role ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <label>${p ? 'New PIN (leave empty to keep)' : '6-digit PIN'}<input data-k="pin" type="password" inputmode="numeric" pattern="\\d{6}" title="6 digits" autocomplete="new-password" ${p ? '' : 'required'}></label>
     <label>PIN again<input data-k="pin2" type="password" inputmode="numeric" autocomplete="new-password"></label></div>
+    <p><label><input type="checkbox" data-k="bills"> May make bills, take udhaar and close the day</label></p><p><label><input type="checkbox" data-k="catalog"> May update the customer catalog (daily stock import)</label></p>
     ${p ? `<p><label><input type="checkbox" data-k="active" ${f.active ? 'checked' : ''}> Login is on</label></p><p><label><input type="checkbox" data-k="day" ${day ? 'checked' : ''}> Allow purchase entry until tonight</label></p>` : ''}
-    <div class="row" style="margin-top:14px"><button class="main" value="yes">Save</button><button value="" formnovalidate>Cancel</button></div>`, d => { f.day = !!day; $$('[data-k]', d).forEach(i => i.oninput = () => f[i.dataset.k] = i.type === 'checkbox' ? i.checked : i.value.trim()); });
+    <div class="row" style="margin-top:14px"><button class="main" value="yes">Save</button><button value="" formnovalidate>Cancel</button></div>`, d => { f.day = !!day;
+    const tick = () => { const no = ['accountant', 'stock'].includes(f.role); ['bills', 'catalog'].forEach(k => { const c = $(`[data-k=${k}]`, d); c.checked = f[k] && !no; c.disabled = no; }); }; tick();
+    $$('[data-k]', d).forEach(i => i.oninput = () => { f[i.dataset.k] = i.type === 'checkbox' ? i.checked : i.value.trim(); if (i.dataset.k === 'role'){ Object.assign(f, dflt(f.role)); tick(); } }); });
   if (!v) return;
   if (f.pin && f.pin !== f.pin2) return toast('The two PINs are different. Nothing was saved', true);
   if (f.pin && (/^(\d)\1+$/.test(f.pin) || '01234567890 09876543210'.includes(f.pin))) return toast('That PIN is too easy to guess. Nothing was saved', true);
   await busy(null, async () => {
     const until = f.day && f.role === 'counter' ? firebase.firestore.Timestamp.fromDate(new Date(today() + 'T23:59:59+05:30')) : null;
-    const rec = { name: f.name, username: f.username.toLowerCase(), role: f.role, active: f.active, buyUntil: until, staffId: p ? p.staffId : rid() };
+    const rec = { name: f.name, username: f.username.toLowerCase(), role: f.role, active: f.active, bills: !['accountant', 'stock'].includes(f.role) && f.bills, catalog: !['accountant', 'stock'].includes(f.role) && f.catalog, buyUntil: until, staffId: p ? p.staffId : rid() };
     const b = db.batch();
     if (!p && (await col('logins').doc(rec.username).get()).exists) throw { message: 'That user ID is already used' };
     if (f.pin){ const a = await makeAccount(rec.username, f.pin); b.set(col('users').doc(a.uid), rec); b.set(col('logins').doc(rec.username), { email: a.email }); if (p) b.update(col('users').doc(p.uid), { active: false, replaced: true }); }
     else b.update(col('users').doc(p.uid), rec);
-    b.set(col('log').doc(), log('staff', (p ? 'Changed' : 'Added') + ' login: ' + rec.name + ', ' + ROLE[rec.role] + (rec.active ? '' : ', switched off') + (p && f.pin ? ', new PIN' : '')));
+    b.set(col('log').doc(), log('staff', (p ? 'Changed' : 'Added') + ' login: ' + rec.name + ', ' + ROLE[rec.role] + (rec.bills ? ', may make bills' : ', no billing') + (rec.catalog ? ', may update the catalog' : '') + (rec.active ? '' : ', switched off') + (p && f.pin ? ', new PIN' : '')));
     await b.commit(); toast('Saved'); go('staff');
   });
 }
@@ -249,7 +252,7 @@ function fromCatalog(p){
 const stockOf = it => Object.values(it.batches || {}).reduce((s, b) => s + b.q, 0);
 VIEWS.stock = async () => {
   await loadItems(true); const all = C.searchIndex(Object.values(items), i => [i.brand, i.article, ...(i.colours || []), i.code].join(''));
-  app.innerHTML = `<h1>Items and stock</h1><p class="muted">Only what was bought in this app. Old stock comes in when we switch from SiBi.</p><label>Search or scan<input id="q" placeholder="Name, code or barcode"></label><div class="card scroll" id="r"></div>`;
+  app.innerHTML = `<h1>Items and stock</h1><p class="muted">What was bought in this app, and old stock brought in from SiBi.</p><label>Search or scan<input id="q" placeholder="Name, code or barcode"></label><div class="card scroll" id="r"></div>`;
   const draw = () => { const q = C.key($('#q').value), bar = $('#q').value.trim(), L = all.filter(e => !q || e.k.includes(q) || (e.x.batches || {})[bar]).slice(0, 100).map(e => e.x);
     $('#r').innerHTML = L.length ? `<table><tr><th>Code</th><th>Item</th><th>Size: quantity</th><th>MRP</th><th>Selling</th><th class="right">Total</th></tr>${L.map(i => { const by = {}; const bs0 = Object.values(i.batches || {}), live = bs0.filter(b => b.q); (live.length ? live : bs0).forEach(b => { const k = b.m + '|' + b.r; (by[k] = by[k] || []).push(b); });
       return Object.entries(by).map(([k, bs], n) => `<tr><td>${n ? '' : esc(i.code)}</td><td>${n ? '' : esc([i.brand, i.article].filter(Boolean).join(' ')) + '<br><span class="muted small">' + esc((i.colours || []).join(' / ')) + '</span>'}</td><td>${bs.map(b => `${esc(b.s)}: <b>${b.q}</b>`).join(' &nbsp; ')}</td><td>${bs[0].m ? C.money(bs[0].m) : '–'}</td><td>${bs[0].r ? C.money(bs[0].r) : '–'}</td><td class="right">${n ? '' : stockOf(i)}</td></tr>`).join(''); }).join('')}</table>` : '<p class="muted">Nothing found.</p>'; };
@@ -705,7 +708,7 @@ VIEWS.approvals = async () => {
 };
 VIEWS.today = async day => {
   day = day || today(); const from = new Date(day + 'T00:00:00+05:30'); // by the server's time, so a wrong date on a PC can't hide a line
-  const s = await col('log').where('at', '>=', from).where('at', '<', new Date(+from + 864e5)).orderBy('at', 'desc').get(), L = s.docs.map(d => d.data({ serverTimestamps: 'estimate' })).filter(l => !['login', 'review', 'sibi'].includes(l.type));
+  const s = await col('log').where('at', '>=', from).where('at', '<', new Date(+from + 864e5)).orderBy('at', 'desc').get(), L = s.docs.map(d => d.data({ serverTimestamps: 'estimate' })).filter(l => !['login', 'review', 'sibi', 'sibino', 'practice'].includes(l.type));
   // Cost against the purchase before this one. Only the owner's screen can read costs.
   const codes = [...new Set(L.flatMap(l => (l.costs || []).map(x => x.code)))], H = {}; (await Promise.all(codes.map(x => col('costs').doc(x).get()))).forEach(d => H[d.id] = d.exists ? d.data().h || [] : []);
   L.forEach(l => l.up = (l.costs || []).map(x => { const h = H[x.code].slice().sort((a, b) => a.t - b.t), i = h.findIndex(z => z.p === l.no), was = i > 0 ? h[i - 1].c : 0; return { ...x, was }; }).filter(x => x.was && x.cost > x.was * 1.1));

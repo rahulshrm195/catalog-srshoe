@@ -7,6 +7,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="theme-color" content="#0E7C6B" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230E7C6B'/%3E%3Ctext x='16' y='22' font-family='Arial' font-weight='700' font-size='15' text-anchor='middle' fill='white'%3ESR%3C/text%3E%3C/svg%3E">
 <title>SR Shoes — Catalog</title>
 <link rel="manifest" href='data:application/manifest+json,{"name":"SR Shoes Catalog","short_name":"SR Catalog","start_url":".","display":"standalone","background_color":"%23FAF9F6","theme_color":"%230E7C6B","icons":[{"src":"data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 192 192%27%3E%3Crect width=%27192%27 height=%27192%27 rx=%2740%27 fill=%27%230E7C6B%27/%3E%3Ctext x=%2796%27 y=%27124%27 font-size=%2790%27 font-family=%27sans-serif%27 font-weight=%27800%27 fill=%27white%27 text-anchor=%27middle%27%3ESR%3C/text%3E%3C/svg%3E","sizes":"192x192","type":"image/svg+xml"}]}' />
 
@@ -14,7 +15,7 @@
      CONFIG — edit these three blocks, then deploy.
      ============================================================ -->
 <script>
-const APP_VERSION = "1.16.0"; // bump this on every reupload — shown in Admin so you can confirm the live file
+const APP_VERSION = "1.17.0"; // bump this on every reupload — shown in Admin so you can confirm the live file
 
 const CONFIG = {
   // 1) Paste your Firebase project config here (Project settings → Your apps → Web app).
@@ -258,6 +259,7 @@ select.control:focus{border-color:var(--accent)}
 .toast.show{opacity:1; transform:translateX(-50%) translateY(0)}
 .toast.err{background:var(--danger)}
 
+.pin-wrap#loginBox input{letter-spacing:normal; font-size:17px; font-weight:500; margin:6px 0} #loginBox .btn{justify-content:center; margin-top:10px}
 .pin-wrap{max-width:340px; margin:80px auto; text-align:center}
 .pin-wrap input{width:100%; text-align:center; letter-spacing:.5em; font-size:22px; font-weight:700; padding:14px; border:1px solid var(--line-strong); border-radius:12px; margin:16px 0}
 
@@ -355,6 +357,14 @@ select.control:focus{border-color:var(--accent)}
       <input id="pinInput" type="password" inputmode="numeric" maxlength="8" placeholder="••••" />
       <button class="btn primary" id="pinBtn" style="width:100%">Unlock</button>
     </div>
+    <form class="pin-wrap hidden" id="loginBox">
+      <div class="eyebrow">Staff only</div>
+      <h1 class="page">Log in</h1>
+      <p class="sub">Use your user ID and PIN of the shop app. Only logins that may update the catalog can open this page.</p>
+      <input id="luser" autocomplete="username" autocapitalize="none" placeholder="User ID or email" aria-label="User ID or email" required />
+      <input id="lpin" type="password" autocomplete="current-password" placeholder="PIN or password" aria-label="PIN or password" required />
+      <button class="btn primary" id="loginBtn" style="width:100%">Log in</button>
+    </form>
   </div>
 
   <!-- Admin content -->
@@ -2265,18 +2275,38 @@ async function checkOutdated(){
   return old;
 }
 function ensureAdminData(){ checkOutdated(); if(adminLoaded) return; adminLoaded=true; loadAdminData().then(renderIssuesFromDB).catch(e=>{ adminLoaded=false; console.error(e); }); }
-$('#navAdmin').onclick=()=>{ showAdmin(); if(sessionStorage.getItem('sr_admin')==='1') ensureAdminData(); };
+$('#navAdmin').onclick=()=>{ showAdmin(); if(sessionStorage.getItem('sr_admin')==='1') openAdmin(); };
 
 // admin gate
+/* Today the PIN opens the admin. Once the new database rules are published, the database takes changes only from a shop login,
+   and this page asks for it by itself. The rules show that they are there by letting anyone read erp_ready. */
+async function needsLogin(){ try{ await db.collection('erp_ready').doc('v1').get({source:'server'}); return true; }catch(e){ return false; } }
+const loadAuth=()=>loadAuth.p||(loadAuth.p=new Promise((ok,no)=>{ const s=document.createElement('script'); s.src='https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js'; s.onload=()=>ok(firebase.auth()); s.onerror=()=>{ loadAuth.p=null; no(new Error('No internet. Try again')); }; document.head.appendChild(s); }));
+const mayUpdate=u=>!!u && u.active===true && (u.role==='owner' || (['manager','counter','purchase'].includes(u.role) && (u.catalog??u.role!=='counter')===true));
+const showGate=(which)=>{ $('#adminContent').classList.toggle('hidden',which!=='open'); $('#pinGate').classList.toggle('hidden',which==='open'); $('#pinGate .pin-wrap').classList.toggle('hidden',which!=='pin'); $('#loginBox').classList.toggle('hidden',which!=='login'); };
+async function allowedNow(auth){ const u=auth.currentUser; if(!u) return false; const s=await db.collection('erp_users').doc(u.uid).get({source:'server'}); return s.exists && mayUpdate(s.data()); }
+async function openAdmin(){
+  if(await needsLogin()){
+    let ok=false; try{ const auth=await loadAuth(); await new Promise(r=>{ const stop=auth.onAuthStateChanged(()=>{ stop(); r(); }); }); ok=await allowedNow(auth); }catch(e){ console.warn('login',e.message); }
+    if(!ok){ showGate('login'); $('#luser').focus(); return; }
+  }
+  showGate('open'); ensureAdminData();
+}
+$('#loginBox').onsubmit=async e=>{ e.preventDefault(); const b=$('#loginBtn'), id=$('#luser').value.trim().toLowerCase(); b.disabled=true;
+  try{ const auth=await loadAuth(); let email=id; if(!id.includes('@')){ const s=await db.collection('erp_logins').doc(id).get(); if(!s.exists) throw {code:'auth/wrong'}; email=s.data().email; }
+    await auth.setPersistence(firebase.auth.Auth.Persistence.SESSION); await auth.signInWithEmailAndPassword(email,$('#lpin').value);
+    if(!await allowedNow(auth)){ await auth.signOut(); toast('This login may not update the catalog. Ask the owner',true); return; }
+    $('#lpin').value=''; showGate('open'); ensureAdminData();
+  }catch(x){ toast(/^auth\/(wrong|invalid|user)/.test(x.code||'')?'Wrong user ID or PIN':x.code==='auth/too-many-requests'?'Too many wrong tries. Wait a few minutes':x.message||'Could not log in',true); }
+  finally{ b.disabled=false; } };
 function tryUnlock(){
   if($('#pinInput').value===CONFIG.adminPin){
-    sessionStorage.setItem('sr_admin','1'); markStaffDevice(); $('#pinGate').classList.add('hidden'); $('#adminContent').classList.remove('hidden');
-    ensureAdminData();
+    sessionStorage.setItem('sr_admin','1'); markStaffDevice(); openAdmin();
   } else toast('Wrong PIN',true);
 }
 $('#pinBtn').onclick=tryUnlock;
 $('#pinInput').onkeydown=e=>{ if(e.key==='Enter') tryUnlock(); };
-if(sessionStorage.getItem('sr_admin')==='1'){ $('#pinGate').classList.add('hidden'); $('#adminContent').classList.remove('hidden'); }
+if(sessionStorage.getItem('sr_admin')==='1') showGate('open');
 
 // admin tabs
 $$('.tab').forEach(t=>t.onclick=()=>{

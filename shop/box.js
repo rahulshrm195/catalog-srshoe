@@ -17,6 +17,8 @@ const Box = (() => {
     meta: async (k, v) => v === undefined ? ((await read('meta', x => x.get(k))) || {}).v : tx(['meta'], o => o.meta.put({ k, v })),
     push: (k, x) => tx(['meta'], o => { const g = o.meta.get(k); g.onsuccess = () => o.meta.put({ k, v: [...((g.result || {}).v || []), x].slice(-2000) }); }),
     drop: (k, f) => tx(['meta'], o => { const g = o.meta.get(k); g.onsuccess = () => o.meta.put({ k, v: ((g.result || {}).v || []).filter(x => !f(x)) }); }),
+    /* A practice bill gets its own number and goes only into the practice list. Nothing here is ever sent as a bill. */
+    savePractice: (rec, openId) => tx(['meta', 'open'], (o, done) => { const g = o.meta.get('practice'); g.onsuccess = () => { const p = (g.result || {}).v || { last: 0, list: [] }; p.last++; rec.no = 'PRACTICE-' + p.last; p.list = [...p.list, rec].slice(-300); o.meta.put({ k: 'practice', v: p }); o.open.delete(openId); done(rec); }; }),
     /* Gives the bill the next number and stores it, in one step: no number is skipped or used twice, even if the power goes. */
     saveBill: (rec, openId) => tx(['meta', 'bills', 'out', 'open'], (o, done, t) => { const g = o.meta.get('till'); g.onsuccess = () => {
       const m = g.result && g.result.v; if (!m) return t.abort(); m.last++; rec.series = m.series; rec.seq = m.last; rec.no = m.series + '-' + m.last; rec.device = m.device;

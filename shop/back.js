@@ -18,7 +18,7 @@ async function startBack(no){
   await busy(null, async () => { const L = await findBills(t), pick = L.length === 1 ? L[0].no : L.length ? await pickBill(L) : ''; if (!L.length) return toast('No bill found. Try the mobile number or the amount' + (offNow() ? '. Without internet only bills made on this PC are found' : ''), true); if (pick && view === 'billing') openBack(L.find(b => b.no === pick)); });
 }
 function openBack(b){
-  if (b.cancelled) return toast(b.no + ' was cancelled', true); const ret = b.ret || {};
+  if (b.cancelled) return toast(b.no + ' was cancelled', true); if (b.dup) return toast(b.no + ' is not counted, so nothing can come back on it. Use ' + b.dup.of, true); const ret = b.ret || {};
   const lines = b.lines.map(l => { const k = l.bar || l.id; return { k, code: l.code, bar: l.bar, name: l.name, size: l.size, p: b.can[k].p, left: l.qty - (ret[k] || 0), take: 0, cond: '', nosticker: false, disc: l.net < C.r2(l.rate * l.qty) - .5 }; }).filter(l => l.left > 0);
   if (!lines.length) return toast(`Every pair of ${b.no} came back already${b.lastRet ? ', in ' + b.lastRet : ''}`, true);
   B.back = { src: 'bill', no: b.no, old: '', day: b.day, mode: 'back', max: C.r2(b.total - (b.retTotal || 0)), lines }; if (!B.mobile) B.mobile = b.mobile; if (!B.name) B.name = b.name; if (!B.sm) B.sm = b.sm; if (b.pay.due) B.give = 'due'; store1(); drawBill();
