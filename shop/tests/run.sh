@@ -2,7 +2,7 @@
 # Tests the shop app on a local copy of the database. Never touches the real one. Needs Node, Java and Playwright.
 # Purchases and billing run side by side, each on its own local database.
 set -e; here=$(cd "$(dirname "$0")" && pwd); work=$(mktemp -d); cp "$here"/{ui.js,bill-ui.js,order-ui.js,rules.js,bill-rules.js,firebase.json} "$work"; cd "$work"
-{ echo "rules_version = '2'; service cloud.firestore { match /databases/{database}/documents { match /catalog_products/{id} { allow read, write: if true; }"; cat "$here/../firestore-shop.rules"; echo "}}"; } > test.rules
+"$here/full-rules.sh" > test.rules
 node "$here/core.js"; node "$here/billcore.js"; node "$here/ordercore.js"; node "$here/perfcore.js"
 # SHOP_TEST_MODULES: a folder with these tools from an earlier run, to save the download
 if [ -d "$SHOP_TEST_MODULES" ]; then ln -s "$SHOP_TEST_MODULES" node_modules; else npm init -y >/dev/null; npm i --no-audit --no-fund firebase-tools@13 firebase@10.12.2 @firebase/rules-unit-testing@3; fi

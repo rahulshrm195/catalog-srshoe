@@ -8,7 +8,7 @@ Do this at https://console.firebase.google.com, project **sr-shoes**. It takes f
    - Collection ID: `erp_users`
    - Document ID: paste your User UID
    - Fields: `name` (string) your name; `role` (string) `owner`; `active` (boolean) `true`; `staffId` (string) `owner`
-4. **Add the locks.** Firestore Database → Rules. Keep everything already there. Paste the whole of `firestore-shop.rules` just above the last two closing brackets `}` `}`, then Publish.
+4. **Add the locks.** Firestore Database → Rules. Replace everything there with the complete text printed by `shop/tests/full-rules.sh`, then Publish. It holds the catalog rule unchanged plus the shop app's rules. To go back, publish the old text, or pick the older version in the list on the left.
 
 Then open https://catalog.srshoe.in/shop/ and log in. On the shop PC: Staff and shop PC → Approve this computer → Add staff.
 
