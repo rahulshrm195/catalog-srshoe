@@ -1,5 +1,5 @@
 /* SR Shoes shop app. Step 1: staff logins and purchase entry. The database rules in firestore-shop.rules do the real protecting. */
-const VERSION = '0.2.2';
+const VERSION = '0.3.0';
 firebase.initializeApp({ apiKey: 'AIzaSyBtt5-5BfxTLUxjGWwS1kSGxY6d6heF0ng', authDomain: 'sr-shoes.firebaseapp.com', projectId: 'sr-shoes', messagingSenderId: '80079081348', appId: '1:80079081348:web:508c19766d6bdf5fbf57d1' });
 const LOCAL = location.hostname === 'localhost'; // tests only: a local copy of the database, never the real one
 const auth = firebase.auth(), db = firebase.firestore();
@@ -22,6 +22,9 @@ function toast(t, bad){ const e = $('#toast'); e.textContent = t; e.className = 
 const why = e => ({ 'permission-denied': 'Not allowed for this login', 'unavailable': 'No internet. Try again', 'auth/network-request-failed': 'No internet. Try again', 'auth/invalid-credential': 'Wrong PIN or password', 'auth/invalid-login-credentials': 'Wrong PIN or password', 'auth/wrong-password': 'Wrong PIN or password', 'auth/user-not-found': 'Wrong PIN or password', 'auth/too-many-requests': 'Too many wrong tries. Wait a few minutes', 'auth/operation-not-allowed': 'Email/Password sign-in is not switched on in Firebase yet' }[e.code] || e.message);
 const pending = new Set(); // saves still on their way; Lock waits for them
 async function busy(btn, fn){ if (btn) btn.disabled = true; const job = (async () => fn())(); pending.add(job); try { return await job; } catch (e){ console.error(e); toast(why(e), true); } finally { pending.delete(job); if (btn) btn.disabled = false; } }
+/* A save that reads and writes together. When two people save at the same moment the database may refuse the slower one with
+   "not allowed" because its figures are a moment old, so read again and retry before believing it. */
+async function allOrNothing(fn){ for (let i = 0; ; i++) try { return await db.runTransaction(fn); } catch (e){ if (e.code !== 'permission-denied' || i === 2) throw e; await new Promise(r => setTimeout(r, 200 + Math.random() * 400)); } }
 function ask(html, onOpen){ // resolves with the value of the button pressed, or null
   return new Promise(done => { dlg.innerHTML = `<form method="dialog">${html}</form>`; dlg.returnValue = ''; dlg.onclose = () => { done(dlg.returnValue || null); dlg.innerHTML = ''; }; dlg.showModal(); if (onOpen) onOpen(dlg); });
 }
@@ -57,7 +60,7 @@ function loginScreen(err){
   };
   draw();
 }
-function stop(){ leave(); catalog = null; subs.forEach(f => f()); subs = []; me = null; items = null; D = null; counts = []; approvals = []; suppliers = []; }
+function stop(){ leave(); FX = null; catalog = null; subs.forEach(f => f()); subs = []; me = null; items = null; D = null; counts = []; approvals = []; suppliers = []; }
 auth.onAuthStateChanged(async u => {
   stop(); if (!u) return loginScreen(loginScreen.msg && [loginScreen.msg, loginScreen.msg = ''][0]);
   app.innerHTML = '<p class="muted center">Opening…</p>';
@@ -109,7 +112,11 @@ function header(){
 let view = 'home';
 const VIEWS = {};
 let viewSubs = []; const leave = () => { viewSubs.forEach(f => f()); viewSubs = []; };
-function go(v, arg){ flush(); leave(); view = v; scrollTo(0, 0); $('#print').innerHTML = ''; return busy(null, async () => VIEWS[v](arg)); }
+function go(v, arg){
+  if (view === 'entry' && v !== 'entry' && fixing()){ // a correction lives only on this screen
+    if (FX.dirty) return sure('Leave without saving this correction?', 'Leave').then(ok => { if (ok){ FX = null; D = null; go(v, arg); } });
+    FX = null; D = null; }
+  flush(); leave(); view = v; scrollTo(0, 0); $('#print').innerHTML = ''; return busy(null, async () => VIEWS[v](arg)); }
 const myCounts = () => counts.filter(c => c.sentBy !== me.staffId);
 function home(){
   const t = (v, name, text, n) => `<button class="tile" data-go="${v}"><b>${name}${n ? `<span class="badge">${n}</span>` : ''}</b><span>${text}</span></button>`;
@@ -225,7 +232,7 @@ VIEWS.stock = async () => {
   await loadItems(true); const all = C.searchIndex(Object.values(items), i => [i.brand, i.article, ...(i.colours || []), i.code].join(''));
   app.innerHTML = `<h1>Items and stock</h1><p class="muted">Only what was bought in this app. Old stock comes in when we switch from SiBi.</p><label>Search or scan<input id="q" placeholder="Name, code or barcode"></label><div class="card scroll" id="r"></div>`;
   const draw = () => { const q = C.key($('#q').value), bar = $('#q').value.trim(), L = all.filter(e => !q || e.k.includes(q) || (e.x.batches || {})[bar]).slice(0, 100).map(e => e.x);
-    $('#r').innerHTML = L.length ? `<table><tr><th>Code</th><th>Item</th><th>Size: quantity</th><th>MRP</th><th>Selling</th><th class="right">Total</th></tr>${L.map(i => { const by = {}; Object.values(i.batches || {}).forEach(b => { const k = b.m + '|' + b.r; (by[k] = by[k] || []).push(b); });
+    $('#r').innerHTML = L.length ? `<table><tr><th>Code</th><th>Item</th><th>Size: quantity</th><th>MRP</th><th>Selling</th><th class="right">Total</th></tr>${L.map(i => { const by = {}; const bs0 = Object.values(i.batches || {}), live = bs0.filter(b => b.q); (live.length ? live : bs0).forEach(b => { const k = b.m + '|' + b.r; (by[k] = by[k] || []).push(b); });
       return Object.entries(by).map(([k, bs], n) => `<tr><td>${n ? '' : esc(i.code)}</td><td>${n ? '' : esc([i.brand, i.article].filter(Boolean).join(' ')) + '<br><span class="muted small">' + esc((i.colours || []).join(' / ')) + '</span>'}</td><td>${bs.map(b => `${esc(b.s)}: <b>${b.q}</b>`).join(' &nbsp; ')}</td><td>${bs[0].m ? C.money(bs[0].m) : '–'}</td><td>${bs[0].r ? C.money(bs[0].r) : '–'}</td><td class="right">${n ? '' : stockOf(i)}</td></tr>`).join(''); }).join('')}</table>` : '<p class="muted">Nothing found.</p>'; };
   $('#q').oninput = draw; draw(); $('#q').focus();
 };
@@ -241,7 +248,7 @@ VIEWS.purchases = async () => {
     ${ds.docs.length ? `<div class="card scroll"><h2>Not finished</h2><table>${ds.docs.map((d, i) => { const x = d.data().d; return `<tr><td>${esc(x.supplierName || '–')}</td><td>Bill ${esc(x.billNo)}</td><td>${esc(d.data().byName)}</td><td>${state(i)}</td><td class="right"><button class="link" data-op="${d.id}">Open</button></td></tr>`; }).join('')}</table></div>` : ''}
     <div class="card scroll"><h2>Saved</h2><form id="pf" class="row" style="margin-bottom:10px"><select id="fs" style="width:220px" aria-label="Supplier"><option value="">All suppliers</option>${suppliers.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select><input id="fb" placeholder="Supplier bill no." style="width:170px"><button>Find</button></form><div id="pl"></div></div>`;
   let list = ps.docs, more = ps.docs.length === PAGE;
-  const draw = () => { $('#pl').innerHTML = list.length ? `<table><tr><th>No.</th><th>Supplier</th><th>Bill</th><th>Date</th><th class="right">Pairs</th><th class="right">Total</th><th>Payment</th><th>By</th><th></th></tr>${list.map(d => { const p = d.data(); return `<tr><td>${esc(p.no)}</td><td>${esc(p.supplierName)}</td><td>${esc(p.billNo)}</td><td>${nice(p.billDate)}</td><td class="right">${p.pairs}</td><td class="right">${C.money(p.paperTotal)}</td><td>${esc(p.pay.status)}</td><td>${esc(p.byName)}</td><td class="right"><button class="link" data-go="purchase" data-arg="${d.id}">Open</button></td></tr>`; }).join('')}</table>${more ? '<button id="older" style="margin-top:10px">Show older</button>' : ''}` : '<p class="muted">No purchases found.</p>';
+  const draw = () => { $('#pl').innerHTML = list.length ? `<table><tr><th>No.</th><th>Supplier</th><th>Bill</th><th>Date</th><th class="right">Pairs</th><th class="right">Total</th><th>Payment</th><th>By</th><th></th></tr>${list.map(d => { const p = d.data(); return `<tr><td>${esc(p.no)}${p.cancelled ? ' <span class="tag b">Cancelled</span>' : p.fix ? ' <span class="tag w">Corrected</span>' : ''}</td><td>${esc(p.supplierName)}</td><td>${esc(p.billNo)}</td><td>${nice(p.billDate)}</td><td class="right">${p.pairs}</td><td class="right">${C.money(p.paperTotal)}</td><td>${esc(p.pay.status)}</td><td>${esc(p.byName)}</td><td class="right"><button class="link" data-go="purchase" data-arg="${d.id}">Open</button></td></tr>`; }).join('')}</table>${more ? '<button id="older" style="margin-top:10px">Show older</button>' : ''}` : '<p class="muted">No purchases found.</p>';
     if ($('#older')) $('#older').onclick = e => busy(e.target, async () => { const n = await first.startAfter(list[list.length - 1]).limit(PAGE).get(); list = [...list, ...n.docs]; more = n.docs.length === PAGE; draw(); }); };
   draw();
   $('#pf').onsubmit = e => { e.preventDefault(); const sup = $('#fs').value, no = C.key($('#fb').value);
@@ -257,14 +264,18 @@ VIEWS.purchases = async () => {
 };
 VIEWS.purchase = async id => {
   const [s, cost] = await Promise.all([col('purchases').doc(id).get(), can.books() ? col('purchase_costs').doc(id).get() : null]), p = s.data();
+  const hist = can.books() && p.fix ? (await col('fixes').where('purchase', '==', id).get()).docs.map(x => x.data()).sort((a, b) => b.n - a.n) : [];
   const ph = can.books() && p.photo ? await col('photos').doc(id + '_' + p.photo).get() : null; // the bill photo shows purchase rates
   const k = cost && cost.exists ? cost.data().rows : null;
-  app.innerHTML = `<div class="row"><h1>${esc(p.no)} · ${esc(p.supplierName)}</h1><span style="flex:1"></span><button id="st" class="main">Print stickers</button></div>
+  app.innerHTML = `<div class="row"><h1>${esc(p.no)} · ${esc(p.supplierName)}</h1><span style="flex:1"></span>${p.cancelled ? '<span class="tag b">Cancelled</span>' : `${can.owner() && cost.exists ? '<button id="fx">Correct</button><button id="cx" class="danger link">Cancel purchase</button>' : ''}<button id="st" class="main">Print stickers</button>`}</div>
+    ${p.fix ? `<div class="box ${p.cancelled ? 'b' : ''}"><b>${p.cancelled ? 'Cancelled' : 'Corrected'} by ${esc(p.fix.byName)}, ${when(p.fix.at)}:</b> ${esc(p.fix.reason)}</div>` : ''}
     <p class="muted">Bill ${esc(p.billNo)} of ${nice(p.billDate)}, received ${nice(p.recDate)}. Entered by ${esc(p.byName)}, boxes counted by ${esc(p.countedByName || 'nobody (owner entry)')}.</p>
     ${p.reason ? `<div class="box">Saved with a difference, approved by the owner: ${esc(p.reason)}</div>` : ''}
     <div class="card scroll"><table><tr><th>Code</th><th>Item</th><th>Sizes</th><th class="right">Pairs</th><th class="right">MRP</th><th class="right">Selling</th>${k ? '<th class="right">Real cost</th>' : ''}</tr>${p.lines.map((l, i) => `<tr><td>${esc(l.code)}</td><td>${esc(l.name)}</td><td>${l.moves.map(m => esc(m.size) + ': ' + m.qty).join(', ')}</td><td class="right">${l.qty}</td><td class="right">${l.mrp ? C.money(l.mrp) : '–'}</td><td class="right">${l.sell ? C.money(l.sell) : '–'}</td>${k ? `<td class="right">${C.money(k[i].real)}</td>` : ''}</tr>`).join('')}</table></div>
-    <div class="card"><b>${p.pairs}</b> pairs or pieces · Bill total <b>${C.money(p.paperTotal)}</b> · ${esc(p.pay.status)}${p.pay.status !== 'Unpaid' ? ` ${C.money(p.pay.amount)} by ${esc(p.pay.mode)} ${esc(p.pay.ref)}` : ''}</div>${ph && ph.exists ? `<div class="card"><h2>Bill photo</h2><img src="${esc(ph.data().img)}" alt="Supplier bill" style="max-width:100%"></div>` : ''}`;
-  $('#st').onclick = () => go('stickers', p);
+    <div class="card"><b>${p.pairs}</b> pairs or pieces · Bill total <b>${C.money(p.paperTotal)}</b> · ${esc(p.pay.status)}${p.pay.status !== 'Unpaid' ? ` ${C.money(p.pay.amount)} by ${esc(p.pay.mode)} ${esc(p.pay.ref)}` : ''}</div>${ph && ph.exists ? `<div class="card"><h2>Bill photo</h2><img src="${esc(ph.data().img)}" alt="Supplier bill" style="max-width:100%"></div>` : ''}${hist.length ? `<div class="card"><h2>History of changes</h2>${hist.map(h => `<p><b>${when(h.at)}, ${esc(h.byName)}:</b> ${esc(h.reason)}</p><ul>${h.changes.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`).join('')}</div>` : ''}`;
+  if ($('#st')) $('#st').onclick = () => go('stickers', p);
+  if ($('#cx')) $('#cx').onclick = e => cancelPurchase(id, p, e.target);
+  if ($('#fx')) $('#fx').onclick = () => { const copy = () => JSON.parse(JSON.stringify(cost.data().entry)); D = copy(); FX = { id, no: p.no, rev: p.rev || 0, was: copy(), dirty: false }; go('entry'); };
 };
 
 /* ---------- purchase entry ---------- */
@@ -274,7 +285,7 @@ const blank = () => ({ id: rid() + rid(), salt: rid() + rid(), supplierId: '', s
 /* The entry saves itself to the locked database, never on the PC: it holds purchase rates. */
 let kt = 0; const saveNote = t => { if ($('#sv')) $('#sv').textContent = t; };
 const NOT_YET = 'Not saved yet: no internet. Keep this page open';
-const keep = () => { clearTimeout(kt); if (!late) saveNote('Saving…'); kt = setTimeout(autosave, window.SAVE_MS || 2000); };
+const keep = () => { if (fixing()){ FX.dirty = true; return saveNote('Not saved until you press Save correction'); } clearTimeout(kt); if (!late) saveNote('Saving…'); kt = setTimeout(autosave, window.SAVE_MS || 2000); };
 const autosave = () => writes.size ? keep() : flush(); // one at a time; without internet the latest typing waits here
 async function flush(){ if (kt && D && !clash) saveDraft().catch(() => {}); await Promise.allSettled([...writes]); }
 /* Every save carries the next version number and this screen's own ID. The rules refuse a save made on top of an older version,
@@ -282,7 +293,7 @@ async function flush(){ if (kt && D && !clash) saveDraft().catch(() => {}); awai
 const TAB = rid(); let base = { id: '', v: 0, tab: '' }, ver = 0, clash = false, closing = false, late = false; const writes = new Set();
 const opened = (id, x) => { base = { id, v: x.v || 0, tab: x.tab || '' }; ver = base.v; };
 function saveDraft(){
-  clearTimeout(kt); kt = 0; if (clash) return Promise.reject({ message: 'This entry was changed on another screen. Choose which one to keep' });
+  clearTimeout(kt); kt = 0; if (fixing()) return Promise.resolve(); if (clash) return Promise.reject({ message: 'This entry was changed on another screen. Choose which one to keep' });
   const id = D.id; if (base.id !== id) opened(id, {});
   const slow = setTimeout(() => { late = true; saveNote(NOT_YET); }, window.SLOW_MS || 4000);
   const p = col('drafts').doc(id).set({ d: JSON.parse(JSON.stringify(D)), by: me.staffId, byName: me.name, at: FV.serverTimestamp(), v: ++ver, tab: TAB })
@@ -307,13 +318,14 @@ async function twoScreens(id, x){
     if (s.exists) D = { ...x.d, id }; if (view === 'entry') drawEntry();
   } catch (e){ toast(why(e), true); } finally { clash = false; }
 }
-async function lock(){ await Promise.race([Promise.allSettled([flush(), ...pending]), new Promise(r => setTimeout(r, 5000))]); auth.signOut(); }
+async function lock(){ if (fixing() && FX.dirty) loginScreen.msg = (loginScreen.msg ? loginScreen.msg + '. ' : '') + 'The correction to ' + FX.no + ' was not saved'; await Promise.race([Promise.allSettled([flush(), ...pending]), new Promise(r => setTimeout(r, 5000))]); auth.signOut(); }
 document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
-addEventListener('beforeunload', e => { if (kt || writes.size){ flush(); e.preventDefault(); } });
+addEventListener('beforeunload', e => { if (kt || writes.size || (fixing() && FX.dirty)){ flush(); e.preventDefault(); } });
 const opt = (L, v, empty = 'Pick') => `<option value="">${empty}</option>` + L.map(x => `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('');
 let E = { count: null, appr: null };
 VIEWS.entry = async () => {
   await Promise.all([loadCatalog(), loadItems()]);
+  if (fixing()){ E = { count: null, appr: null }; if (view === 'entry') drawEntry(); return; }
   const [c, a] = await Promise.all([col('counts').where(firebase.firestore.FieldPath.documentId(), '==', D.id).get(), col('approvals').where(firebase.firestore.FieldPath.documentId(), '==', D.id).get()]);
   E = { count: c.docs[0] ? c.docs[0].data() : null, appr: a.docs[0] ? a.docs[0].data() : null };
   const id = D.id; if (view !== 'entry') return;
@@ -324,7 +336,7 @@ VIEWS.entry = async () => {
 };
 function drawEntry(){
   const d = D, f = (k, label, extra = '') => `<label>${label}<input data-d="${k}" value="${esc(d[k])}" ${extra}></label>`;
-  app.innerHTML = `<div class="row"><h1>Purchase entry</h1><span style="flex:1"></span><span class="muted small" id="sv">Saves by itself while you type</span></div>${catalog ? '' : '<div class="box">The catalog list could not be loaded, so old articles may not show in the search. Go Home and open the entry again before adding a new article.</div>'}
+  app.innerHTML = `<div class="row"><h1>${fixing() ? 'Correct ' + esc(FX.no) : 'Purchase entry'}</h1><span style="flex:1"></span><span class="muted small" id="sv">${fixing() ? '' : 'Saves by itself while you type'}</span></div>${fixing() ? '<div class="box">Change only what is wrong. Stock changes when you press Save correction, and the old version is kept. For a wrong article name, brand or “For”, press “Not this article?”.</div>' : ''}${catalog ? '' : '<div class="box">The catalog list could not be loaded, so old articles may not show in the search. Go Home and open the entry again before adding a new article.</div>'}
   <datalist id="l-brands">${lists.brands.map(x => `<option value="${esc(x)}">`).join('')}</datalist><datalist id="l-styles">${lists.styles.map(x => `<option value="${esc(x)}">`).join('')}</datalist><datalist id="l-racks">${lists.racks.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
   <div class="card"><h2>1. Bill details</h2><div class="grid">
     <label>Supplier<select data-d="supplierId"><option value="">Pick</option>${suppliers.map(s => `<option value="${s.id}" ${s.id === d.supplierId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
@@ -373,9 +385,11 @@ function totals(){
   else if (!counted){ msg = `<div class="box b"><b>${esc(n.countedByName)} counted ${n.pairs}; this entry has ${c.pairs}</b><ul>${wrong.map(z => `<li>${esc(z.x.article || z.x.type)} ${esc(z.r.colours.join(' / '))}: counted ${z.got}, entered ${z.q}</li>`).join('')}</ul>Check the boxes. Correct the entry, or ask for a new count.</div>`; btn = '<button id="recall">Count again</button>'; }
   else if (!same && !okd && !own){ msg = asked ? '<div class="box">Waiting for the owner’s answer.</div>' : `<div class="box b">${a && a.status === 'no' && a.rev === rev ? 'The owner said no. ' : a && a.status !== 'no' ? 'The entry was changed after it went to the owner, so ask again. ' : ''}The entry does not match the paper bill. Correct it, or send it to the owner with a reason.</div>`; btn = '<button class="main" id="askow">Ask the owner</button>'; }
   else { msg = `<div class="box g">${counted && !own ? 'Boxes counted by ' + esc(n.countedByName) + '. ' : ''}Ready to add to stock.</div>`; btn = '<button class="main" id="post">Save and add stock</button>'; }
+  if (fixing()){ msg = P.length ? msg : ''; btn = P.length ? '' : '<button class="main" id="sf">Save correction</button>'; }
   // Leave the buttons alone when nothing changed: redrawing them on blur would swallow the click that caused it.
-  const foot = msg + (W.length ? `<div class="box">${W.map(esc).join('<br>')}</div>` : '') + `<div class="row">${btn}<button id="sd">Save draft</button><span style="flex:1"></span><button class="danger link" id="dd">Delete entry</button></div>`;
+  const foot = msg + (W.length ? `<div class="box">${W.map(esc).join('<br>')}</div>` : '') + `<div class="row">${btn}${fixing() ? '<button id="sx">Stop correcting</button>' : '<button id="sd">Save draft</button><span style="flex:1"></span><button class="danger link" id="dd">Delete entry</button>'}</div>`;
   if ($('#foot').dataset.html === foot) return; $('#foot').dataset.html = foot; $('#foot').innerHTML = foot;
+  if (fixing()){ if ($('#sf')) $('#sf').onclick = e => saveFix(e.target); $('#sx').onclick = () => go('purchase', FX.id); return; }
   $('#sd').onclick = e => busy(e.target, async () => { await saveDraft(); toast('Draft saved'); go('purchases'); });
   $('#dd').onclick = async () => { if (!await sure('Delete this entry? This can’t be undone.', 'Delete')) return; await busy(null, async () => { const b = db.batch(); ['drafts', 'counts', 'approvals'].forEach(n => b.delete(col(n).doc(D.id))); if (D.photo) b.delete(col('photos').doc(D.id + '_' + D.photo)); b.set(col('log').doc(), log('draft', 'Deleted unsaved purchase: ' + (D.supplierName || 'no supplier') + ' bill ' + D.billNo)); clearTimeout(kt); kt = 0; closing = true; try { await b.commit(); D = null; go('purchases'); } finally { closing = false; } }); };
   if ($('#send')) $('#send').onclick = e => busy(e.target, sendCount);
@@ -409,6 +423,45 @@ async function askOwner(){
   if (!v || !t) return; const c = C.calc(D);
   await busy(null, async () => { await saveDraft(); await col('approvals').doc(D.id).set({ status: 'asked', rev: C.billRev(D), reason: t, supplier: D.supplierName, billNo: D.billNo, pairs: c.pairs, paperPairs: C.num(D.paperPairs), paperTotal: c.paper, calcTotal: c.total, photo: D.photo || '', by: me.staffId, byName: me.name, at: FV.serverTimestamp() }); toast('Sent to the owner'); });
 }
+/* ---------- shared by a new purchase and a correction ---------- */
+const flatten = d => d.articles.flatMap(a => a.rows.map(r => { const bag = a.type === 'Carry bags'; return { a, r, bag, k: bag ? '' : C.itemKey(a, r.colours), code: bag ? 'BAG' : r.code || '' }; }));
+/* One code per item: a code already used for this brand, article and colour wins, then one picked in this same bill, then a new one. */
+function giveCodes(flat, keys, ks, n){
+  const codeOf = {}, known = new Set(); ks.forEach((x, i) => { if (x.exists){ codeOf[keys[i]] = x.data().code; known.add(keys[i]); } });
+  flat.forEach(z => { if (z.code && z.k && !codeOf[z.k]) codeOf[z.k] = z.code; });
+  flat.forEach(z => { if (!z.code) z.code = codeOf[z.k] = codeOf[z.k] || 'S' + (++n.item); });
+  const odd = flat.find(z => z.k && z.code !== codeOf[z.k] && !z.r.sep); if (odd) throw { message: `${odd.a.article} already has code ${codeOf[odd.k]}, not ${odd.code}. Nothing was saved. Press save again` };
+  return { codeOf, known };
+}
+/* Adds the bought pairs to the items in "now" and works out lines, costs and new prices.
+   "was" is only for a correction: selling prices this purchase had before, so a price changed later elsewhere is left alone. */
+function stockIn(d, c, flat, now, n, no, was){
+  const other = flat.find(z => z.k && now[z.code] && C.itemKey(now[z.code], now[z.code].colours) !== z.k); if (other) throw { message: `Code ${other.code} already belongs to ${now[other.code].article} ${now[other.code].colours.join(' / ')}. Remove that row and pick the article again` };
+  const costs = {}, names = {}, prices = [], month = d.recDate.slice(0, 7);
+  const lines = flat.map(({ a, r, bag, code }) => {
+    const row = c.rows.find(x => x.rid === r.rid), w = now[code] || {}, a0 = was && was.arts[a.aid] || {}, ch = k => was && a[k] && a[k] !== a0[k] ? a[k] : '';
+    // An item already in the shop keeps its own name, brand and colours, whatever was typed here.
+    const it = { type: w.type || a.type, article: w.article || (bag ? 'Carry bag' : a.article.trim()), brand: w.brand || (bag ? '' : a.brand), category: ch('category') || w.category || a.category || (bag ? 'Carry bags' : ''), style: ch('style') || w.style || a.style || '', gender: w.gender || a.gender || '', colours: w.colours && w.colours.length ? w.colours : r.colours, sizeList: w.sizeList || sizeName(a), rack: a.rack || w.rack || '', img: w.img || a.img || '' };
+    const add = C.addToBatches(w.batches || {}, bag ? { ...r, mrp: 0, sell: 0 } : r, () => String(++n.barcode), { mo: month, p: no });
+      if (was) add.moves.forEach(m => { if (m.old != null && was.sell[m.id] === C.num(r.sell)){ add.batches[m.id].r = m.old; m.old = C.num(r.sell); } });
+    now[code] = { ...w, ...it, design: w.design || a.aid, old: !!(w.old || (r.code && !/^S/.test(r.code))), batches: add.batches, lastPurchase: d.id, updatedAt: FV.serverTimestamp() };
+    const k = costs[code] = costs[code] || {}; add.moves.forEach(m => { k[m.id] = k[m.id] || { v: 0, q: 0 }; k[m.id].v += row.real * m.qty; k[m.id].q += m.qty; });
+    const name = names[code] = [it.brand, it.article, it.colours.join('/')].filter(Boolean).join(' ');
+    if (!bag && add.moves.some(m => m.old !== C.num(r.sell))) prices.push({ code, name, mrp: C.num(r.mrp), sell: C.num(r.sell), cost: row.real, old: (add.moves.find(m => m.old != null) || {}).old ?? null });
+    return { code, name, type: it.type, brand: it.brand, article: it.article, colours: it.colours, qty: row.qty, mrp: bag ? 0 : C.num(r.mrp), sell: bag ? 0 : C.num(r.sell), moves: add.moves.map(({ id, size, qty }) => ({ id, size, qty })) };
+  });
+  return { lines, costs, names, prices };
+}
+function billFields(d, c){
+  const amount = d.pay.status === 'Paid' ? c.paper : d.pay.status === 'Part paid' ? C.num(d.pay.amount) : 0;
+  return { supplierId: d.supplierId, supplierName: d.supplierName, billNo: d.billNo.trim(), billNoKey: C.key(d.billNo), billKey: C.billKey(d.supplierId, d.billNo, d.billDate), billDate: d.billDate, recDate: d.recDate, pairs: c.pairs, paperPairs: C.num(d.paperPairs), calcTotal: c.total, paperTotal: c.paper, goodsRev: C.goodsRev(d), billRev: C.billRev(d), photo: d.photo || '',
+    pay: { status: d.pay.status, amount, mode: amount ? d.pay.mode : '', ref: amount ? String(d.pay.ref || '').trim() : '' } };
+}
+/* Purchase prices, and the whole entry as typed so the owner can open it again to correct it. Purchase staff can't read this. */
+function costFields(d, c, flat){
+  const entry = JSON.parse(JSON.stringify(d)); entry.articles.forEach(a => { a.lock = { article: true, brand: true, gender: true }; a.rows.forEach(r => { const z = flat.find(x => x.r.rid === r.rid); if (!z.bag){ r.code = z.code; r.fix = true; } }); });
+  return { entry, goods: c.goods, off: c.off, gst: c.gst, freight: c.freight, roundOff: c.roundOff, rows: flat.map(z => { const w = c.rows.find(x => x.rid === z.r.rid); return { rate: C.num(z.r.rate), disc: C.num(z.a.disc), gst: C.num(z.a.gst), incl: !!z.a.incl, cost: C.r2(w.cost), real: w.real }; }) };
+}
 async function post(btn){
   const d = JSON.parse(JSON.stringify(D)), c = C.calc(d), own = can.owner(), same = c.pairsOk && c.totalOk, P = C.problems(d, today()); if (P.length) return toast(P[0], true);
   let fix = 'stop'; await busy(btn, async () => fix = await oneCode()); if (fix === 'stop') return;
@@ -425,40 +478,22 @@ async function post(btn){
     clearTimeout(kt); kt = 0; if (base.id !== d.id) opened(d.id, {});
     if (own && !same) await col('approvals').doc(d.id).set({ status: 'yes', rev: billRev, okRev: billRev, reason, supplier: d.supplierName, billNo: d.billNo, pairs: c.pairs, paperPairs: C.num(d.paperPairs), paperTotal: c.paper, calcTotal: c.total, photo: d.photo || '', by: me.staffId, byName: me.name, at: FV.serverTimestamp() });
     let now;
-    const saved = await db.runTransaction(async tx => {
+    const saved = await allOrNothing(async tx => {
       const pref = col('purchases').doc(d.id), bkey = C.billKey(d.supplierId, d.billNo, d.billDate), bk = col('billkeys').doc(bkey), cr = col('counters').doc('main');
-      const flat = d.articles.flatMap(a => a.rows.map(r => { const bag = a.type === 'Carry bags'; return { a, r, bag, k: bag ? '' : C.itemKey(a, r.colours), code: bag ? 'BAG' : r.code || '' }; }));
+      const flat = flatten(d);
       const keys = [...new Set(flat.map(z => z.k).filter(Boolean))];
       const [ps, dr, bs, cs, cnt, apr, ...ks] = await Promise.all([tx.get(pref), tx.get(col('drafts').doc(d.id)), tx.get(bk), tx.get(cr), tx.get(col('counts').doc(d.id)), tx.get(col('approvals').doc(d.id)), ...keys.map(k => tx.get(col('itemkeys').doc(k)))]);
       if (ps.exists) throw { message: 'This purchase is already saved' };
       const x = dr.exists && dr.data(); if (x ? x.tab !== TAB && !(x.v === base.v && x.tab === base.tab) : base.v) throw { message: 'This entry was changed or deleted on another screen. Open it again from Purchases' };
       if (bs.exists) throw { message: 'This supplier’s bill number is already entered. Check the bill' };
       const n = cs.exists ? cs.data() : { purchase: 1000, item: 1000, barcode: 10000000 }; n.purchase++;
-      // One code per item: a code already used for this brand, article and colour wins, then one picked in this same bill, then a new one.
-      const codeOf = {}, known = new Set(); ks.forEach((x, i) => { if (x.exists){ codeOf[keys[i]] = x.data().code; known.add(keys[i]); } });
-      flat.forEach(z => { if (z.code && z.k && !codeOf[z.k]) codeOf[z.k] = z.code; });
-      flat.forEach(z => { if (!z.code) z.code = codeOf[z.k] = codeOf[z.k] || 'S' + (++n.item); });
-      const odd = flat.find(z => z.k && z.code !== codeOf[z.k] && !z.r.sep); if (odd) throw { message: `${odd.a.article} already has code ${codeOf[odd.k]}, not ${odd.code}. Nothing was saved. Press save again` };
+      const { codeOf, known } = giveCodes(flat, keys, ks, n);
       const codes = [...new Set(flat.map(z => z.code))], is = await Promise.all(codes.map(x => tx.get(col('items').doc(x))));
       now = {}; is.forEach((x, i) => now[codes[i]] = x.exists ? x.data() : null);
-      const other = flat.find(z => z.k && now[z.code] && C.itemKey(now[z.code], now[z.code].colours) !== z.k); if (other) throw { message: `Code ${other.code} already belongs to ${now[other.code].article} ${now[other.code].colours.join(' / ')}. Remove that row and pick the article again` };
-      const costs = {}, names = {}, prices = [], month = d.recDate.slice(0, 7);
-      const lines = flat.map(({ a, r, bag, code }) => {
-        const row = c.rows.find(x => x.rid === r.rid), was = now[code], w = was || {};
-        // An item already in the shop keeps its own name, brand and colours, whatever was typed here.
-        const it = { type: w.type || a.type, article: w.article || (bag ? 'Carry bag' : a.article.trim()), brand: w.brand || (bag ? '' : a.brand), category: w.category || a.category || (bag ? 'Carry bags' : ''), style: w.style || a.style || '', gender: w.gender || a.gender || '', colours: w.colours && w.colours.length ? w.colours : r.colours, sizeList: w.sizeList || sizeName(a), rack: a.rack || w.rack || '', img: w.img || a.img || '' };
-        const add = C.addToBatches(w.batches || {}, bag ? { ...r, mrp: 0, sell: 0 } : r, () => String(++n.barcode), { mo: month, p: 'P-' + n.purchase });
-        now[code] = { ...w, ...it, design: w.design || a.aid, old: !!(w.old || (r.code && !/^S/.test(r.code))), batches: add.batches, lastPurchase: d.id, updatedAt: FV.serverTimestamp() };
-        const k = costs[code] = costs[code] || {}; add.moves.forEach(m => { k[m.id] = k[m.id] || { v: 0, q: 0 }; k[m.id].v += row.real * m.qty; k[m.id].q += m.qty; });
-        const name = names[code] = [it.brand, it.article, it.colours.join('/')].filter(Boolean).join(' ');
-        if (!bag && add.moves.some(m => m.old !== C.num(r.sell))) prices.push({ code, name, mrp: C.num(r.mrp), sell: C.num(r.sell), cost: row.real, old: (add.moves.find(m => m.old != null) || {}).old ?? null });
-        return { code, name, type: it.type, brand: it.brand, article: it.article, colours: it.colours, qty: row.qty, mrp: bag ? 0 : C.num(r.mrp), sell: bag ? 0 : C.num(r.sell), moves: add.moves.map(({ id, size, qty }) => ({ id, size, qty })) };
-      });
-      const amount = d.pay.status === 'Paid' ? c.paper : d.pay.status === 'Part paid' ? C.num(d.pay.amount) : 0;
-      const rec = { no: 'P-' + n.purchase, supplierId: d.supplierId, supplierName: d.supplierName, billNo: d.billNo.trim(), billNoKey: C.key(d.billNo), billKey: bkey, billDate: d.billDate, recDate: d.recDate, pairs: c.pairs, paperPairs: C.num(d.paperPairs), calcTotal: c.total, paperTotal: c.paper, reason, goodsRev, billRev, photo: d.photo || '', codes,
-        pay: { status: d.pay.status, amount, mode: amount ? d.pay.mode : '', ref: amount ? String(d.pay.ref || '').trim() : '' }, lines, countedByName: hasCount ? E.count.countedByName : '', by: me.staffId, byName: me.name, at: FV.serverTimestamp() };
+      const { lines, costs, names, prices } = stockIn(d, c, flat, now, n, 'P-' + n.purchase);
+      const rec = { no: 'P-' + n.purchase, ...billFields(d, c), codes, lines, reason, rev: 0, countedByName: hasCount ? E.count.countedByName : '', by: me.staffId, byName: me.name, at: FV.serverTimestamp() }, amount = rec.pay.amount;
       tx.set(pref, rec); tx.set(bk, { purchase: d.id }); tx.set(cr, n);
-      tx.set(col('purchase_costs').doc(d.id), { goods: c.goods, off: c.off, gst: c.gst, freight: c.freight, roundOff: c.roundOff, rows: flat.map(z => { const w = c.rows.find(x => x.rid === z.r.rid); return { rate: C.num(z.r.rate), disc: C.num(z.a.disc), gst: C.num(z.a.gst), incl: !!z.a.incl, cost: C.r2(w.cost), real: w.real }; }) });
+      tx.set(col('purchase_costs').doc(d.id), costFields(d, c, flat));
       const avg = [];
       codes.forEach(code => { const k = {}, L = Object.values(costs[code]), one = C.r2(L.reduce((x, v) => x + v.v, 0) / L.reduce((x, v) => x + v.q, 0)); avg.push({ code, name: names[code], cost: one });
         Object.entries(costs[code]).forEach(([id, v]) => k[id] = { v: FV.increment(C.r2(v.v)), q: FV.increment(v.q) });
@@ -479,6 +514,69 @@ async function post(btn){
     } finally { closing = false; }
   });
 }
+/* ---------- owner corrects or cancels a saved purchase ---------- */
+let FX = null; // the correction being typed: { id, no, rev, was, dirty }. Kept only on this screen until it is saved.
+const fixing = () => !!(FX && D && FX.id === D.id);
+async function askReason(title, html, yes){
+  let t = ''; const v = await ask(`<h2>${title}</h2>${html}<label>Reason<textarea id="rs" rows="2" required></textarea></label><div class="row" style="margin-top:12px"><button class="main" value="yes">${yes}</button><button value="" formnovalidate>Go back</button></div>`, x => $('#rs', x).oninput = e => t = e.target.value.trim());
+  if (v && !t) toast('Type the reason. Nothing was saved', true); return v ? t : '';
+}
+async function saveFix(btn){
+  const P = C.problems(D, today()); if (P.length) return toast(P[0], true);
+  let code = 'stop'; await busy(btn, async () => code = await oneCode()); if (code === 'stop') return;
+  if (code) return toast('Item code changed to ' + code + '. Check the entry and save again');
+  const d = JSON.parse(JSON.stringify(D)), c = C.calc(d), L = C.changes(FX.was, d); if (!L.length) return toast('Nothing was changed');
+  const reason = await askReason('Correct ' + esc(FX.no), `<ul>${L.map(x => `<li>${esc(x)}</li>`).join('')}</ul>${c.pairsOk && c.totalOk ? '' : `<div class="box b">Still does not match the paper bill. Pairs: ${c.pairs} entered, ${esc(d.paperPairs)} on bill. Total: ${C.money(c.total)} calculated, ${C.money(c.paper)} on bill.</div>`}`, 'Save correction'); if (!reason) return;
+  await busy(btn, async () => { const { rec, redo } = await applyFix(FX.id, FX.rev, d, reason, L); D = null; FX = null; toast(rec.no + ' corrected'); if (redo.length) go('stickers', { ...rec, lines: redo, redo: true }); else go('purchase', rec.id); });
+}
+async function cancelPurchase(id, p, btn){
+  const reason = await askReason('Cancel ' + esc(p.no) + '?', `<p>All <b>${p.pairs}</b> pairs or pieces go out of stock and the bill number can be entered again. The purchase stays in the list, marked Cancelled. This can’t be undone.</p>${p.pay.amount ? `<div class="box">Paid amount on it: ${C.money(p.pay.amount)}. Settle this with the supplier.</div>` : ''}`, 'Cancel this purchase'); if (!reason) return;
+  await busy(btn, async () => { await applyFix(id, p.rev || 0, null, reason, [`Cancelled: ${p.pairs} pairs, ${C.money(p.paperTotal)}`]); toast(p.no + ' cancelled. Stock taken out'); go('purchase', id); });
+}
+/* Takes the old stock and cost out and puts the corrected ones in, all in one save. d = null cancels the purchase. */
+async function applyFix(id, rev, d, reason, changes){
+  const c = d && C.calc(d); let now;
+  if (d) for (const n of [-1, 1]) if (C.billKey(d.supplierId, d.billNo, d.billDate) !== C.billKey(FX.was.supplierId, FX.was.billNo, FX.was.billDate)){
+    const near = await col('billkeys').doc(C.billKey(d.supplierId, d.billNo, d.billDate, n)).get(); if (near.exists && near.data().purchase !== id && !await sure('This supplier already has a bill with this number in another financial year. Is this really a different bill?', 'Yes, different bill')) throw { message: 'Nothing was saved' }; }
+  const out = await allOrNothing(async tx => {
+    const pref = col('purchases').doc(id), cref = col('purchase_costs').doc(id), cr = col('counters').doc('main'), flat = d ? flatten(d) : [], keys = [...new Set(flat.map(z => z.k).filter(Boolean))], bill = d ? billFields(d, c) : {};
+    const [ps, pc, cs, ...ks] = await Promise.all([tx.get(pref), tx.get(cref), tx.get(cr), ...keys.map(k => tx.get(col('itemkeys').doc(k)))]), was = ps.data(), wc = pc.data();
+    if (was.cancelled || (was.rev || 0) !== rev) throw { message: 'This purchase was corrected or cancelled on another screen. Open it again' };
+    if (d && bill.billKey !== was.billKey && (await tx.get(col('billkeys').doc(bill.billKey))).exists) throw { message: 'This supplier’s bill number is already entered. Check the bill' };
+    const n = cs.data(), { codeOf, known } = giveCodes(flat, keys, ks, n), codes = [...new Set(flat.map(z => z.code))], all = [...new Set([...was.codes, ...codes])];
+    const [is, xs] = await Promise.all(['items', 'costs'].map(t => Promise.all(all.map(x => tx.get(col(t).doc(x))))));
+    now = {}; is.forEach((x, i) => now[all[i]] = x.exists ? JSON.parse(JSON.stringify(x.data())) : null);
+    // Old stock and cost out.
+    const oldQ = {}, sell = {}, money = {}, add = (code, id, v, q) => { const k = (money[code] = money[code] || {}), m = k[id] = k[id] || { v: 0, q: 0 }; m.v += v; m.q += q; }, outBy = {};
+    was.lines.forEach((l, i) => l.moves.forEach(m => { now[l.code].batches[m.id].q -= m.qty; oldQ[m.id] = (oldQ[m.id] || 0) + m.qty; sell[m.id] = l.sell; const o = (outBy[l.code] = outBy[l.code] || {}); o[m.id] = (o[m.id] || 0) + wc.rows[i].real * m.qty; add(l.code, m.id, 0, -m.qty); }));
+    Object.entries(outBy).forEach(([code, o]) => Object.entries(o).forEach(([id, v]) => add(code, id, -C.r2(v), 0)));
+    // Corrected stock and cost in.
+    const arts = {}; if (d) FX.was.articles.forEach(a => arts[a.aid] = a);
+    const { lines, costs, names, prices } = d ? stockIn(d, c, flat, now, n, was.no, { sell, arts }) : { lines: was.lines, costs: {}, names: {}, prices: [] };
+    Object.entries(costs).forEach(([code, o]) => Object.entries(o).forEach(([id, v]) => add(code, id, C.r2(v.v), v.q)));
+    all.forEach(code => Object.entries(now[code].batches).forEach(([id, b]) => { if (b.q < 0 && money[code][id]) throw { message: `${now[code].brand || ''} ${now[code].article}, size ${b.s}: ${-b.q} of these pairs are already sold or gone, so they can’t be taken out. Nothing was saved` }; }));
+    const fix = { n: rev + 1, reason, by: me.staffId, byName: me.name, at: firebase.firestore.Timestamp.now() }, avg = [];
+    const rec = d ? { ...was, ...bill, lines, codes, reason: c.pairsOk && c.totalOk ? '' : reason, rev: rev + 1, fix } : { ...was, cancelled: true, rev: rev + 1, fix };
+    tx.set(pref, rec); if (d) tx.set(cref, costFields(d, c, flat));
+    // The version before this one is kept for good.
+    tx.set(col('fixes').doc(id + '_' + (rev + 1)), { purchase: id, no: was.no, n: rev + 1, reason, changes, before: was, costsBefore: wc, by: me.staffId, byName: me.name, at: FV.serverTimestamp() });
+    if (!d || bill.billKey !== was.billKey) tx.delete(col('billkeys').doc(was.billKey)); if (d && bill.billKey !== was.billKey) tx.set(col('billkeys').doc(bill.billKey), { purchase: id });
+    if (d) tx.set(cr, n);
+    all.forEach((code, i) => {
+      const x = xs[i].exists ? xs[i].data() : {}, h = (x.h || []).filter(e => e.p !== was.no), before = (x.h || []).find(e => e.p === was.no), k = {};
+      if (costs[code]){ const L = Object.values(costs[code]), one = C.r2(L.reduce((a, v) => a + v.v, 0) / L.reduce((a, v) => a + v.q, 0)); h.push({ p: was.no, c: one, t: before ? before.t : was.at.toMillis() }); avg.push({ code, name: names[code], cost: one }); }
+      Object.entries(money[code] || {}).forEach(([id, m]) => { const o = x[id] || { v: 0, q: 0 }; k[id] = { v: C.r2(o.v + m.v), q: o.q + m.q }; });
+      tx.set(col('costs').doc(code), { ...k, h: h.sort((a, b) => a.t - b.t), lastPurchase: id }, { merge: true }); tx.set(col('items').doc(code), { ...now[code], updatedAt: FV.serverTimestamp() });
+    });
+    keys.filter(k => !known.has(k)).forEach(k => tx.set(col('itemkeys').doc(k), { code: codeOf[k], purchase: id }));
+    tx.set(col('log').doc('p_' + id + '_' + (rev + 1)), log('fix', `${d ? 'Corrected' : 'Cancelled'} ${was.no}, ${was.supplierName}, bill ${was.billNo}: ${reason}`, { ref: id, no: was.no, changes, costs: avg }));
+    if (prices.length) tx.set(col('log').doc(), log('price', `${prices.length} selling price${prices.length > 1 ? 's' : ''} changed by correcting ${was.no}`, { prices }));
+    // Stickers to print again: more pairs than before, a new MRP, or a new selling price.
+    const redo = lines.map(l => ({ ...l, moves: l.moves.map(m => ({ ...m, qty: l.sell !== sell[m.id] ? m.qty : Math.max(0, m.qty - (oldQ[m.id] || 0)) })).filter(m => m.qty) })).filter(l => l.type !== 'Carry bags' && l.moves.length);
+    return { rec: { ...rec, id }, redo: d ? redo : [] };
+  });
+  if (items) Object.entries(now).forEach(([code, x]) => items[code] = { ...x, code }); index = null; return out;
+}
 /* typing, picking and keyboard in the entry screen */
 app.addEventListener('input', e => {
   if (view !== 'entry' || !D) return; const el = e.target, s = el.dataset, { a, r } = find(el);
@@ -488,7 +586,7 @@ app.addEventListener('input', e => {
 app.addEventListener('change', async e => {
   if (view !== 'entry' || !D) return; const el = e.target, s = el.dataset, { a, r } = find(el);
   if (el.id === 'ph' && el.files[0]) return busy(null, async () => { const img = await shrink(el.files[0]), was = D.photo, id = D.id, now = rid(); await col('photos').doc(id + '_' + now).set({ img }); if (!D || D.id !== id) return; // a new photo is a new document, so an approval always belongs to the photo the owner saw
-    D.photo = now; $('#phs').textContent = 'Photo added'; totals(); await saveDraft(); if (was) await col('photos').doc(id + '_' + was).delete(); });
+    D.photo = now; $('#phs').textContent = 'Photo added'; totals(); if (fixing()) return keep(); await saveDraft(); if (was) await col('photos').doc(id + '_' + was).delete(); });
   if (s.d === 'supplierId'){ D.supplierName = (suppliers.find(x => x.id === el.value) || {}).name || ''; }
   if (s.p === 'status'){ keep(); return drawEntry(); }
   if (s.set !== undefined && r && el.value){ r.q = { ...C.SIZE_SETS[sizeName(a)][el.value] }; keep(); return redrawArt(a); }
@@ -503,7 +601,7 @@ async function fromList(name, text){
   if (m.near){ const x = await ask(`<p>Did you mean <b>${esc(m.near)}</b>?</p><div class="row"><button class="main" value="near">Yes, ${esc(m.near)}</button><button value="new">No, add “${esc(v)}”</button><button value="">Cancel</button></div>`); if (x === 'near') return m.near; if (!x) return ''; }
   else if (!await sure(`“${esc(v)}” is not in the list. Add it?`, 'Add')) return '';
   return await busy(null, async () => { const ref = col('lists').doc(name);
-    lists[name] = await db.runTransaction(async tx => { const s = await tx.get(ref), L = s.exists ? s.data().items : C.LISTS[name]; const out = L.includes(v) ? L : [...L, v]; tx.set(ref, { items: out }); tx.set(col('log').doc(), log('list', 'Added to ' + name + ': ' + v)); return out; }); return v; }) || '';
+    lists[name] = await allOrNothing(async tx => { const s = await tx.get(ref), L = s.exists ? s.data().items : C.LISTS[name]; const out = L.includes(v) ? L : [...L, v]; tx.set(ref, { items: out }); tx.set(col('log').doc(), log('list', 'Added to ' + name + ': ' + v)); return out; }); return v; }) || '';
 }
 let index = null; // ready-made search text; made again after new items or a new catalog
 function searchArt(el, a){
@@ -584,7 +682,7 @@ VIEWS.today = async day => {
   const codes = [...new Set(L.flatMap(l => (l.costs || []).map(x => x.code)))], H = {}; (await Promise.all(codes.map(x => col('costs').doc(x).get()))).forEach(d => H[d.id] = d.exists ? d.data().h || [] : []);
   L.forEach(l => l.up = (l.costs || []).map(x => { const h = H[x.code].slice().sort((a, b) => a.t - b.t), i = h.findIndex(z => z.p === l.no), was = i > 0 ? h[i - 1].c : 0; return { ...x, was }; }).filter(x => x.was && x.cost > x.was * 1.1));
   const ups = l => l.up.length ? `<div class="box b"><b>Purchase cost went up by more than 10%</b><ul>${l.up.map(x => `<li>${esc(x.code)} ${esc(x.name)}: ${C.money(x.was)} → ${C.money(x.cost)} (+${Math.round((x.cost / x.was - 1) * 100)}%)</li>`).join('')}</ul></div>` : '';
-  app.innerHTML = `<div class="row"><h1>Day’s list</h1><span style="flex:1"></span><input type="date" id="dy" value="${day}" max="${today()}" style="width:170px"></div>${L.length ? L.map(l => `<div class="card"><b>${esc(l.text)}</b><br><span class="muted small">${esc(l.byName)}, ${when(l.at)}</span>${ups(l)}${l.prices ? `<div class="scroll"><table><tr><th>Code</th><th>Item</th><th class="right">Cost</th><th class="right">MRP</th><th class="right">Selling</th><th class="right">Before</th></tr>${l.prices.map(p => `<tr><td>${esc(p.code)}</td><td>${esc(p.name)}</td><td class="right">${C.money(p.cost)}</td><td class="right">${C.money(p.mrp)}</td><td class="right ${p.sell < p.cost ? 'bad' : ''}">${C.money(p.sell)}</td><td class="right">${p.old == null ? 'new' : C.money(p.old)}</td></tr>`).join('')}</table></div>` : ''}</div>`).join('') : '<div class="card muted">Nothing recorded on this day.</div>'}`;
+  app.innerHTML = `<div class="row"><h1>Day’s list</h1><span style="flex:1"></span><input type="date" id="dy" value="${day}" max="${today()}" style="width:170px"></div>${L.length ? L.map(l => `<div class="card"><b>${esc(l.text)}</b><br><span class="muted small">${esc(l.byName)}, ${when(l.at)}</span>${l.changes ? `<ul>${l.changes.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}${ups(l)}${l.prices ? `<div class="scroll"><table><tr><th>Code</th><th>Item</th><th class="right">Cost</th><th class="right">MRP</th><th class="right">Selling</th><th class="right">Before</th></tr>${l.prices.map(p => `<tr><td>${esc(p.code)}</td><td>${esc(p.name)}</td><td class="right">${C.money(p.cost)}</td><td class="right">${C.money(p.mrp)}</td><td class="right ${p.sell < p.cost ? 'bad' : ''}">${C.money(p.sell)}</td><td class="right">${p.old == null ? 'new' : C.money(p.old)}</td></tr>`).join('')}</table></div>` : ''}</div>`).join('') : '<div class="card muted">Nothing recorded on this day.</div>'}`;
   $('#dy').onchange = e => go('today', e.target.value);
 };
 
@@ -594,7 +692,7 @@ VIEWS.stickers = p => {
   const L = p.lines.filter(l => l.type !== 'Carry bags').flatMap(l => l.moves.map(m => ({ ...l, ...m, n: m.qty })));
   const one = s => { const [w, h] = sizes[pick]; return `<div class="st" style="width:${w}mm;height:${h}mm"><div class="t">${esc(C.shortName(s))}</div><div class="m"><span>Size <b>${esc(s.size)}</b></span><span>MRP <b>${esc(C.money(s.mrp))}</b></span></div>${C.barcodeSvg(s.id)}<div class="c"><span>${s.id}</span><span>${s.sell < s.mrp ? 'Our price ' + esc(C.money(s.sell)) : ''}</span><span>${esc(s.code)}</span></div></div>`; };
   const draw = () => {
-    app.innerHTML = `<div class="row"><h1>Stickers for ${esc(p.no)}</h1><span style="flex:1"></span><button data-go="purchases">Done</button></div>${L.length ? `<div class="card"><div class="row"><label>Sticker size<select id="ss" style="width:170px;display:block">${Object.keys(sizes).map(k => `<option ${k === pick ? 'selected' : ''}>${k}</option>`).join('')}</select></label><button class="main" id="pr"></button></div>
+    app.innerHTML = `<div class="row"><h1>Stickers for ${esc(p.no)}</h1><span style="flex:1"></span><button data-go="purchases">Done</button></div>${p.redo ? '<div class="box b">The correction changed these pairs. Remove their old stickers and put on new ones.</div>' : ''}${L.length ? `<div class="card"><div class="row"><label>Sticker size<select id="ss" style="width:170px;display:block">${Object.keys(sizes).map(k => `<option ${k === pick ? 'selected' : ''}>${k}</option>`).join('')}</select></label><button class="main" id="pr"></button></div>
       <div class="scroll"><table><tr><th>Item</th><th>Size</th><th>MRP</th><th>Stickers</th></tr>${L.map((s, i) => `<tr><td>${esc(s.name)}</td><td>${esc(s.size)}</td><td>${C.money(s.mrp)}</td><td><input data-n="${i}" value="${s.n}" inputmode="numeric" style="width:76px"></td></tr>`).join('')}</table></div></div><div class="card"><h2>How it looks</h2><div class="preview">${L.slice(0, 3).map(one).join('')}</div></div>` : '<div class="card muted">Carry bags don’t need stickers.</div>'}`;
     if (!L.length) return; const cnt = () => $('#pr').textContent = 'Print ' + L.reduce((a, s) => a + s.n, 0) + ' stickers'; cnt();
     $('#ss').onchange = e => { pick = e.target.value; store.set('sticker', pick); draw(); };

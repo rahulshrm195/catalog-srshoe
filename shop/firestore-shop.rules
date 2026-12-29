@@ -122,8 +122,21 @@
       allow create: if erpBuyer() && p().by == erpMe().staffId && p().at == request.time
         && p().pairs is int && p().pairs > 0 && p().paperTotal > 0 && p().calcTotal > 0 && complete()
         && (erpOwner() || counted()) && (matches() || approved());
-      allow update: if erpOwner();
+      // A correction or cancellation: owner only, one step at a time, with the old version and an activity line saved in the same write.
+      function fixed() {
+        let k = id + '_' + string(p().rev);
+        return p().rev == resource.data.rev + 1 && !('cancelled' in resource.data)
+          && p().no == resource.data.no && p().at == resource.data.at && p().by == resource.data.by
+          && existsAfter(/databases/$(database)/documents/erp_fixes/$(k)) && !exists(/databases/$(database)/documents/erp_fixes/$(k))
+          && existsAfter(/databases/$(database)/documents/erp_log/$('p_' + k)) && !exists(/databases/$(database)/documents/erp_log/$('p_' + k));
+      }
+      allow update: if erpOwner() && fixed();
       allow delete: if false;
+    }
+    // Every version a purchase had before a correction. Nobody can change or delete these.
+    match /erp_fixes/{id} {
+      allow read: if erpBooks();
+      allow create: if erpOwner() && request.resource.data.by == erpMe().staffId && request.resource.data.at == request.time;
     }
     // Purchase prices: purchase staff can add them with a new purchase but can never read them back.
     match /erp_purchase_costs/{id} {
@@ -133,23 +146,23 @@
     }
     match /erp_costs/{code} {
       allow read: if erpBooks();
-      allow create, update: if erpBuyer() && erpBuying(code);
+      allow create, update: if erpOwner() || (erpBuyer() && erpBuying(code));
     }
     // Items and stock: change only together with a new purchase that passed the checks above.
     match /erp_items/{code} {
       allow read: if erpHere();
-      allow create: if erpBuyer() && erpBuying(code);
+      allow create: if erpOwner() || (erpBuyer() && erpBuying(code));
       allow update: if erpOwner() || (erpBuyer() && erpBuying(code));
     }
     // Brand + article + colour -> item code, so two people can't create the same item twice.
     match /erp_itemkeys/{key} {
       allow get: if erpBuyer();
-      allow create: if erpBuyer() && erpSaving(request.resource.data.purchase);
+      allow create: if erpOwner() || (erpBuyer() && erpSaving(request.resource.data.purchase));
     }
     // One entry per supplier bill number, so the same bill can't be entered twice.
     match /erp_billkeys/{id} {
       allow get: if erpBuyer();
-      allow create: if erpBuyer() && erpSaving(request.resource.data.purchase);
+      allow create: if erpOwner() || (erpBuyer() && erpSaving(request.resource.data.purchase));
       allow delete: if erpOwner();
     }
     match /erp_counters/{id} {
@@ -164,7 +177,8 @@
       // Its ID is the entry's ID, "_" and a photo number. A photo is never changed, only replaced by a new one.
       function open() { return erpBuyer() && !exists(/databases/$(database)/documents/erp_purchases/$(id.split('_')[0])); }
       allow get: if erpBooks() || open();
-      allow create, delete: if open();
+      allow create: if erpOwner() || open();
+      allow delete: if open();
     }
     // Activity log: everyone can add their own lines, only the owner reads, nobody can change it.
     match /erp_log/{id} {
