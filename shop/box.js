@@ -18,5 +18,7 @@ const Box = (() => {
     /* Gives the bill the next number and stores it, in one step: no number is skipped or used twice, even if the power goes. */
     saveBill: (rec, openId) => tx(['meta', 'bills', 'out', 'open'], (o, done, t) => { const g = o.meta.get('till'); g.onsuccess = () => {
       const m = g.result && g.result.v; if (!m) return t.abort(); m.last++; rec.series = m.series; rec.seq = m.last; rec.no = m.series + '-' + m.last; rec.device = m.device;
-      o.meta.put({ k: 'till', v: m }); o.bills.put(rec); o.out.add({ type: 'bill', no: rec.no }); o.open.delete(openId); done(rec); }; }) };
+      o.meta.put({ k: 'till', v: m }); o.bills.put(rec);
+      if (rec.back && rec.back.no){ const w = o.bills.get(rec.back.no); w.onsuccess = () => { const b = w.result; if (!b) return; b.ret = b.ret || {}; Object.entries(rec.back.q).forEach(([k, q]) => b.ret[k] = (b.ret[k] || 0) + q); b.retTotal = (b.retTotal || 0) + rec.back.total; b.lastRet = rec.no; o.bills.put(b); }; } // so the same pair can't come back twice without internet either
+      o.out.add({ type: 'bill', no: rec.no }); o.open.delete(openId); done(rec); }; }) };
 })();

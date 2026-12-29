@@ -1,5 +1,5 @@
 /* SR Shoes shop app: staff logins and purchase entry (billing is in bill.js). The database rules in firestore-shop.rules do the real protecting. */
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 firebase.initializeApp({ apiKey: 'AIzaSyBtt5-5BfxTLUxjGWwS1kSGxY6d6heF0ng', authDomain: 'sr-shoes.firebaseapp.com', projectId: 'sr-shoes', messagingSenderId: '80079081348', appId: '1:80079081348:web:508c19766d6bdf5fbf57d1' });
 const LOCAL = location.hostname === 'localhost'; // tests only: a local copy of the database, never the real one
 const auth = firebase.auth(), db = firebase.firestore();
@@ -62,7 +62,7 @@ function loginScreen(err){
   };
   draw();
 }
-function stop(){ leave(); away = null; B = null; held = []; asks = {}; discs = []; FX = null; catalog = null; subs.forEach(f => f()); subs = []; me = null; items = null; D = null; counts = []; approvals = []; suppliers = []; }
+function stop(){ leave(); away = null; B = null; held = []; asks = {}; discs = []; cashAsks = []; FX = null; catalog = null; subs.forEach(f => f()); subs = []; me = null; items = null; D = null; counts = []; approvals = []; suppliers = []; }
 const ready = new Promise(r => document.readyState === 'loading' ? addEventListener('DOMContentLoaded', r) : r());
 auth.onAuthStateChanged(async u => {
   await ready; if (joining && u && me && me.offline) return; // the internet came back during a bill; rejoin() carries on
@@ -134,8 +134,9 @@ function home(){
   const t = (v, name, text, n) => `<button class="tile" data-go="${v}"><b>${name}${n ? `<span class="badge">${n}</span>` : ''}</b><span>${text}</span></button>`;
   if (me.offline){ app.innerHTML = `<h1>Hello ${esc(me.name.split(' ')[0])}</h1><div class="box">No internet. You can make bills; they are sent by themselves when the internet is back.</div><div class="tiles">${canBill() ? t('billing', 'Billing', 'Make a bill') : ''}${t('bills', 'Bills', 'Bills made on this PC')}</div>`; return; }
   app.innerHTML = `<h1>Hello ${esc(me.name.split(' ')[0])}</h1><p class="muted">${nice(today())}</p><div class="tiles">
-    ${canBill() ? t('billing', 'Billing', 'Make a bill') : ''}${t('bills', 'Bills', 'Find, print again')}
-    ${can.owner() ? t('approvals', 'Approvals', 'Discounts, and purchases that don’t match', approvals.length + discs.length) : ''}
+    ${canBill() ? t('billing', 'Billing', 'Make a bill') : ''}${t('bills', 'Bills', 'Find, exchange, print again')}
+    ${dayTiles(t)}
+    ${can.owner() ? t('approvals', 'Approvals', 'Discounts, returns, advances, purchases', approvals.length + discs.length + cashAsks.filter(x => x.status === 'asked').length) : ''}
     ${can.buy() ? t('purchases', 'Purchases', 'Enter supplier bills, print stickers') : can.books() ? t('purchases', 'Purchases', 'Supplier bills entered') : ''}
     ${me.role !== 'accountant' ? t('counting', 'Count boxes', 'Check pairs received', myCounts().length) : ''}
     ${me.role !== 'accountant' ? t('stock', 'Items and stock', 'Items bought in this app') : ''}
@@ -203,7 +204,7 @@ async function staffForm(p){
 /* ---------- suppliers ---------- */
 VIEWS.suppliers = async () => {
   await loadSuppliers();
-  app.innerHTML = `<div class="row"><h1>Suppliers</h1><span style="flex:1"></span>${can.owner() ? '<button class="main" id="add">Add supplier</button>' : ''}</div><div class="card scroll">${suppliers.length ? `<table><tr><th>Name</th><th>Mobile</th><th>GSTIN</th><th>Bank or UPI</th><th></th></tr>${suppliers.map(s => `<tr><td>${esc(s.name)}</td><td>${esc(s.mobile)}</td><td>${esc(s.gstin)}</td><td>${esc(s.bank)}</td><td class="right">${can.owner() ? `<button class="link" data-ed="${s.id}">Change</button>` : ''}</td></tr>`).join('')}</table>` : `<p class="muted">No suppliers yet. ${can.owner() ? 'Add the first one.' : 'The owner adds them.'}</p>`}</div>`;
+  app.innerHTML = `<div class="row"><h1>Suppliers</h1><span style="flex:1"></span>${can.owner() ? '<button class="main" id="add">Add supplier</button>' : ''}</div><div class="card scroll">${suppliers.length ? `<table><tr><th>Name</th><th>Mobile</th><th>GSTIN</th><th>Bank or UPI</th><th></th></tr>${suppliers.map(s => `<tr><td>${esc(s.name)}</td><td>${esc(s.mobile)}</td><td>${esc(s.gstin)}</td><td>${esc(s.bank)}</td><td class="right"><button class="link" data-go="supplier" data-arg="${s.id}">Account</button>${can.owner() ? `<button class="link" data-ed="${s.id}">Change</button>` : ''}</td></tr>`).join('')}</table>` : `<p class="muted">No suppliers yet. ${can.owner() ? 'Add the first one.' : 'The owner adds them.'}</p>`}</div>`;
   if ($('#add')) $('#add').onclick = () => supplierForm(); $$('[data-ed]').forEach(b => b.onclick = () => supplierForm(suppliers.find(s => s.id === b.dataset.ed)));
 };
 async function supplierForm(s){
@@ -363,7 +364,7 @@ function drawEntry(){
     <label>Discount on whole bill<span class="row" style="flex-wrap:nowrap;margin-top:3px"><input data-d="disc" value="${esc(d.disc)}" inputmode="decimal"><select data-d="discType" style="width:70px"><option ${d.discType === '₹' ? 'selected' : ''}>₹</option><option ${d.discType === '%' ? 'selected' : ''}>%</option></select></span></label>
     ${f('freight', 'Freight and packing ₹', 'inputmode="decimal"')}${f('paperTotal', 'Total on paper bill ₹', 'inputmode="decimal"')}
     <label>Payment<select data-p="status">${opt(['Unpaid', 'Part paid', 'Paid'], d.pay.status)}</select></label>
-    ${d.pay.status && d.pay.status !== 'Unpaid' ? `${d.pay.status === 'Part paid' ? `<label>Amount paid ₹<input data-p="amount" value="${esc(d.pay.amount)}" inputmode="decimal"></label>` : ''}<label>Paid by<select data-p="mode">${opt(['Cash', 'UPI', 'Bank', 'Cheque'], d.pay.mode)}</select></label><label>Reference no.<input data-p="ref" value="${esc(d.pay.ref)}"></label>` : ''}</div>
+    ${d.pay.status && d.pay.status !== 'Unpaid' ? `${d.pay.status === 'Part paid' ? `<label>Amount paid ₹<input data-p="amount" value="${esc(d.pay.amount)}" inputmode="decimal"></label>` : ''}<label>Paid by<select data-p="mode">${opt(['Cash', 'Cash from owner', 'UPI', 'Bank', 'Cheque'], d.pay.mode)}</select></label><label>Reference no.<input data-p="ref" value="${esc(d.pay.ref)}"></label>` : ''}</div>
     <div class="total" id="tot" style="margin-top:14px"></div></div><div id="foot" class="stick"></div>`;
   totals();
 }
@@ -501,6 +502,8 @@ async function post(btn){
       if (ps.exists) throw { message: 'This purchase is already saved' };
       const x = dr.exists && dr.data(); if (x ? x.tab !== TAB && !(x.v === base.v && x.tab === base.tab) : base.v) throw { message: 'This entry was changed or deleted on another screen. Open it again from Purchases' };
       if (bs.exists) throw { message: 'This supplier’s bill number is already entered. Check the bill' };
+      const dm = d.pay.mode === 'Cash' && d.pay.status !== 'Unpaid' ? await tx.get(col('drawer').doc('main')) : null, day0 = dm && dm.exists ? dm.data().openDay : '';
+      if (dm && dm.exists && !day0) throw { message: 'The day is not open, so cash can’t leave the drawer. Open the day first, or pick “Cash from owner”' };
       const n = cs.exists ? cs.data() : { purchase: 1000, item: 1000, barcode: 10000000 }; n.purchase++;
       const { codeOf, known } = giveCodes(flat, keys, ks, n);
       const codes = [...new Set(flat.map(z => z.code))], is = await Promise.all(codes.map(x => tx.get(col('items').doc(x))));
@@ -521,6 +524,7 @@ async function post(btn){
       const notes = [own && !hasCount ? 'saved by the owner without a box count' : '', reason ? 'did not match the paper bill: ' + reason : '', repeat ? 'same bill number exists in another year' : '', ...flat.filter(z => z.r.sep).map(z => `${z.code} kept separate from ${codeOf[z.k]}`)].filter(Boolean);
       tx.set(col('log').doc('p_' + d.id), log('purchase', `${rec.no}: ${rec.supplierName}, bill ${rec.billNo}, ${rec.pairs} pairs, ${C.money(rec.paperTotal)}${notes.length ? ' (' + notes.join('; ') + ')' : ''}`, { ref: d.id, no: rec.no, costs: avg }));
       if (prices.length) tx.set(col('log').doc(), log('price', `${prices.length} new or changed selling price${prices.length > 1 ? 's' : ''} in ${rec.no}`, { prices }));
+      if (day0) tx.set(col('cash').doc('pb_' + d.id), { type: 'supplier', dir: 'out', amount, mode: 'Cash', ref: '', note: rec.no, purchase: d.id, supplierId: d.supplierId, supplierName: d.supplierName, status: 'paid', cd: day0, day: today(), by: me.staffId, byName: me.name, at: FV.serverTimestamp() }); // it came out of the shop's drawer
       if (amount) tx.set(col('log').doc(), log('payment', `Paid ${rec.supplierName} ${C.money(amount)} by ${rec.pay.mode}${rec.pay.ref ? ', ref ' + rec.pay.ref : ''} (${rec.no})`));
       return rec;
     });
@@ -542,10 +546,10 @@ async function saveFix(btn){
   if (code) return toast('Item code changed to ' + code + '. Check the entry and save again');
   const d = JSON.parse(JSON.stringify(D)), c = C.calc(d), L = C.changes(FX.was, d); if (!L.length) return toast('Nothing was changed');
   const reason = await askReason('Correct ' + esc(FX.no), `<ul>${L.map(x => `<li>${esc(x)}</li>`).join('')}</ul>${c.pairsOk && c.totalOk ? '' : `<div class="box b">Still does not match the paper bill. Pairs: ${c.pairs} entered, ${esc(d.paperPairs)} on bill. Total: ${C.money(c.total)} calculated, ${C.money(c.paper)} on bill.</div>`}`, 'Save correction'); if (!reason) return;
-  await busy(btn, async () => { const { rec, redo } = await applyFix(FX.id, FX.rev, d, reason, L); D = null; FX = null; toast(rec.no + ' corrected'); if (redo.length) go('stickers', { ...rec, lines: redo, redo: true }); else go('purchase', rec.id); });
+  const was0 = FX.was; await busy(btn, async () => { const { rec, redo } = await applyFix(FX.id, FX.rev, d, reason, L); D = null; FX = null; const cashOf = x => x.pay.mode === 'Cash' ? (x.pay.status === 'Paid' ? C.num(x.paperTotal) : x.pay.status === 'Part paid' ? C.num(x.pay.amount) : 0) : 0, moved = C.r2(cashOf(d) - cashOf(was0)); toast(rec.no + ' corrected' + (moved && drawer ? `. The cash paid changed by ${C.money(Math.abs(moved))}: enter it in Cash as Owner’s correction` : ''), !!moved && !!drawer); if (redo.length) go('stickers', { ...rec, lines: redo, redo: true }); else go('purchase', rec.id); });
 }
 async function cancelPurchase(id, p, btn){
-  const reason = await askReason('Cancel ' + esc(p.no) + '?', `<p>All <b>${p.pairs}</b> pairs or pieces go out of stock and the bill number can be entered again. The purchase stays in the list, marked Cancelled. This can’t be undone.</p>${p.pay.amount ? `<div class="box">Paid amount on it: ${C.money(p.pay.amount)}. Settle this with the supplier.</div>` : ''}`, 'Cancel this purchase'); if (!reason) return;
+  const reason = await askReason('Cancel ' + esc(p.no) + '?', `<p>All <b>${p.pairs}</b> pairs or pieces go out of stock and the bill number can be entered again. The purchase stays in the list, marked Cancelled. This can’t be undone.</p>${p.pay.amount ? `<div class="box">Paid amount on it: ${C.money(p.pay.amount)}. It stays in the supplier’s account as paid.</div>` : ''}`, 'Cancel this purchase'); if (!reason) return;
   await busy(btn, async () => { await applyFix(id, p.rev || 0, null, reason, [`Cancelled: ${p.pairs} pairs, ${C.money(p.paperTotal)}`]); toast(p.no + ' cancelled. Stock taken out'); go('purchase', id); });
 }
 /* Takes the old stock and cost out and puts the corrected ones in, all in one save. d = null cancels the purchase. */
@@ -685,7 +689,7 @@ VIEWS.approvals = async () => {
     ${ok ? `<p class="muted small">Bill date ${nice(d.billDate)}. ${esc(d.pay.status)}${d.pay.status !== 'Unpaid' ? ' by ' + esc(d.pay.mode) + ' ' + esc(d.pay.ref) : ''}.${c.off ? ' Discount ' + C.money(c.off) + '.' : ''} GST ${C.money(c.gst)}.${c.freight ? ' Freight ' + C.money(c.freight) + '.' : ''}</p><div class="scroll"><table><tr><th>Item</th><th>Sizes</th><th class="right">Bill rate</th><th class="right">MRP</th><th class="right">Selling</th></tr>${d.articles.flatMap(x => x.rows.map(r => `<tr><td>${esc([x.brand, x.article].filter(Boolean).join(' '))}<br><span class="muted small">${esc(r.colours.join(' / '))} ${esc(r.code || '')}</span></td><td>${Object.entries(r.q).map(([z, q]) => esc(z) + ': ' + esc(q)).join(', ')}</td><td class="right">${C.money(C.num(r.rate))}</td><td class="right">${r.mrp ? C.money(C.num(r.mrp)) : '–'}</td><td class="right">${r.sell ? C.money(C.num(r.sell)) : '–'}</td></tr>`)).join('')}</table></div>
     <div class="row" style="margin-top:12px"><button class="main" data-y="${a.id}">Approve</button><button data-n="${a.id}">Say no</button>${d.photo ? `<button class="link" data-ph="${a.id}_${d.photo}">See bill photo</button>` : ''}</div>` : '<div class="box">This entry was changed after it was sent. It must be sent to you again.</div>'}</div>`; };
   const dc = await discCards(); if (view !== 'approvals') return;
-  app.innerHTML = `<h1>Approvals</h1>${dc}${L.length || dc ? L.map(card).join('') : '<div class="card muted">Nothing is waiting for you.</div>'}`; discButtons();
+  const cc = cashCards(); app.innerHTML = `<h1>Approvals</h1>${dc}${cc}${L.length || dc || cc ? L.map(card).join('') : '<div class="card muted">Nothing is waiting for you.</div>'}`; discButtons(); cashButtons();
   // okRev is the entry shown on this screen, so a later change can never ride on this answer.
   const set = (id, status) => busy(null, async () => { const { a } = L.find(x => x.a.id === id), b = db.batch(); b.update(col('approvals').doc(id), { status, okRev: status === 'yes' ? a.rev : '', answeredAt: FV.serverTimestamp() }); b.set(col('log').doc(), log('approval', (status === 'yes' ? 'Approved' : 'Refused') + ' purchase with a difference: ' + a.supplier + ', bill ' + a.billNo)); await b.commit(); approvals = approvals.filter(x => x.id !== id); toast(status === 'yes' ? 'Approved' : 'Refused'); go('approvals'); });
   $$('[data-y]').forEach(b => b.onclick = () => set(b.dataset.y, 'yes')); $$('[data-n]').forEach(b => b.onclick = () => set(b.dataset.n, 'no'));
