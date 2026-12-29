@@ -19,3 +19,12 @@ Then open https://catalog.srshoe.in/shop/ and log in. On the shop PC: Staff and 
 3. Let each staff member log in once on this PC with the internet on. After that they can also log in when the internet is down.
 4. Set the 80 mm receipt printer as the default printer in Windows. To print without the print window opening each time, make a desktop shortcut to Chrome with this at the end of its Target: `--kiosk-printing https://catalog.srshoe.in/shop/`. Close all Chrome windows before using it. Sticker printing then also goes to the default printer, so use a normal Chrome window for stickers.
 5. Don’t clear the browser’s data on this PC while the top of the screen says bills are not sent yet. Those bills are only on this PC until they are sent.
+
+## Cash day, exchanges and udhaar
+
+1. The first time, count the cash in the drawer and open the day. Nothing is compared on that first day. From then on each morning's count is compared with what the last closing left.
+2. Billing starts only after the day is opened. Without internet billing goes on, and that cash is counted in the next opening.
+3. Exchange or return: press F9, or scan the barcode at the bottom of the old bill. Scan the pair coming back, pick why, then press "Now the new pairs".
+4. Close the day under Cash and day closing. All bills must be sent first, so closing needs the internet. If it is down at night, close the next morning.
+5. The owner sets each customer's udhaar limit and old balance under Udhaar, and each supplier's old balance under Suppliers, Account.
+6. Buy carry bags as a purchase, type Carry bags. Below 50 left, the app says to order more.

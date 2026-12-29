@@ -129,7 +129,7 @@ function problems(d, today){
   if (!d.pay || !d.pay.status) out.push('Pick the payment: unpaid, part paid or paid');
   else if (d.pay.status !== 'Unpaid'){
     if (!d.pay.mode) out.push('Pick how it was paid');
-    if (d.pay.mode && d.pay.mode !== 'Cash' && !String(d.pay.ref || '').trim()) out.push('Type the payment reference number');
+    if (d.pay.mode && !/^Cash/.test(d.pay.mode) && !String(d.pay.ref || '').trim()) out.push('Type the payment reference number');
     if (d.pay.status === 'Part paid' && (num(d.pay.amount) <= 0 || num(d.pay.amount) >= num(d.paperTotal))) out.push('Part paid amount must be less than the bill total');
   }
   return out;
@@ -163,7 +163,7 @@ function addToBatches(batches, row, nextBarcode, info){
   Object.entries(row.q || {}).forEach(([size, q]) => {
     q = parseInt(q, 10) || 0; if (!q) return;
     const mrp = num(row.mrp), sell = num(row.sell);
-    let id = Object.keys(out).find(k => out[k].s === size && out[k].m === mrp);
+    let id = Object.keys(out).find(k => out[k].s === size && out[k].m === mrp && !out[k].dmg);
     const old = id ? out[id].r : null;
     if (id){ out[id].q += q; out[id].r = sell; } else { id = nextBarcode(); out[id] = { s: size, m: mrp, r: sell, q, ...info }; }
     moves.push({ id, size, qty: q, mrp, sell, old });
@@ -188,6 +188,6 @@ function changes(o, n){
 /* Text search over many items: the words are prepared once, not on every key press. */
 const searchIndex = (list, text) => list.map(x => ({ x, k: key(text(x)) }));
 function search(index, words, limit){ const out = []; for (const e of index) if (words.every(w => e.k.includes(w))){ out.push(e.x); if (out.length >= limit) break; } return out; }
-const api = { hash, changes, searchIndex, search, r2, num, okNum, ident, itemKey, billKey, goodsRev, billRev, money, SIZE_LISTS, SIZE_FOR, SIZE_SETS, GENDERS, TYPES, LISTS, CATEGORIES, key, match, tidy, qtyOf, unitCost, calc, colourKey, problems, warnings, shortName, code128, barcodeSvg, addToBatches };
+const api = { whole, hash, changes, searchIndex, search, r2, num, okNum, ident, itemKey, billKey, goodsRev, billRev, money, SIZE_LISTS, SIZE_FOR, SIZE_SETS, GENDERS, TYPES, LISTS, CATEGORIES, key, match, tidy, qtyOf, unitCost, calc, colourKey, problems, warnings, shortName, code128, barcodeSvg, addToBatches };
 if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(this);
