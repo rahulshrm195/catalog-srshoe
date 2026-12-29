@@ -170,9 +170,24 @@ function addToBatches(batches, row, nextBarcode, info){
   });
   return { batches: out, moves };
 }
+/* What a correction changes, in plain words. Rows keep their id, so each one is compared with itself. */
+function changes(o, n){
+  const out = [], say = (label, a, b, f = x => x || 'empty') => { if (String(a ?? '') !== String(b ?? '')) out.push(`${label}: ${f(a)} → ${f(b)}`); }, rs = (l, a, b) => say(l, num(a), num(b), money);
+  say('Supplier', o.supplierName, n.supplierName); say('Bill no.', o.billNo.trim(), n.billNo.trim()); say('Bill date', o.billDate, n.billDate); say('Received', o.recDate, n.recDate);
+  say('Pairs on bill', num(o.paperPairs), num(n.paperPairs)); rs('Total on bill', o.paperTotal, n.paperTotal); rs('Freight', o.freight, n.freight);
+  const dis = d => num(d.disc) ? num(d.disc) + (d.discType === '%' ? '%' : ' ₹') : 'none'; say('Bill discount', dis(o), dis(n)); if ((o.photo || '') !== (n.photo || '')) out.push('Bill photo replaced');
+  const pay = d => d.pay.status === 'Unpaid' ? 'Unpaid' : [d.pay.status, d.pay.status === 'Part paid' ? money(num(d.pay.amount)) : '', d.pay.mode, d.pay.ref].filter(Boolean).join(' '); say('Payment', pay(o), pay(n));
+  const rows = d => new Map(d.articles.flatMap(a => a.rows.map(r => [r.rid, { a, r }]))), A = rows(o), B = rows(n), name = ({ a, r }) => [a.brand, a.article, r.colours.join('/')].filter(Boolean).join(' '), sizes = r => Object.entries(r.q).filter(x => num(x[1])).map(([s, q]) => s + ': ' + num(q)).join(', ');
+  A.forEach((z, id) => { if (!B.has(id)) out.push(`Removed ${name(z)} (${sizes(z.r)})`); });
+  B.forEach((z, id) => { const y = A.get(id); if (!y) return out.push(`Added ${name(z)} (${sizes(z.r)})`); const t = name(z);
+    say('Item', name(y), t); say(t + ', item code', y.r.code, z.r.code, x => x || 'new'); say(t + ', for', y.a.gender, z.a.gender); say(t + ', category', y.a.category, z.a.category); say(t + ', style', y.a.style, z.a.style); say(t + ', rack', y.a.rack, z.a.rack);
+    [...new Set([...Object.keys(y.r.q), ...Object.keys(z.r.q)])].forEach(s => say(`${t}, size ${s}`, num(y.r.q[s]), num(z.r.q[s]), x => String(x)));
+    rs(t + ', MRP', y.r.mrp, z.r.mrp); rs(t + ', selling price', y.r.sell, z.r.sell); rs(t + ', bill rate', y.r.rate, z.r.rate); say(t + ', discount %', num(y.a.disc), num(z.a.disc), String); say(t + ', GST %', num(y.a.gst), num(z.a.gst), String); if (!!y.a.incl !== !!z.a.incl) out.push(`${t}: rates now ${z.a.incl ? 'include' : 'are before'} GST`); });
+  return out;
+}
 /* Text search over many items: the words are prepared once, not on every key press. */
 const searchIndex = (list, text) => list.map(x => ({ x, k: key(text(x)) }));
 function search(index, words, limit){ const out = []; for (const e of index) if (words.every(w => e.k.includes(w))){ out.push(e.x); if (out.length >= limit) break; } return out; }
-const api = { searchIndex, search, r2, num, okNum, ident, itemKey, billKey, goodsRev, billRev, money, SIZE_LISTS, SIZE_FOR, SIZE_SETS, GENDERS, TYPES, LISTS, CATEGORIES, key, match, tidy, qtyOf, unitCost, calc, colourKey, problems, warnings, shortName, code128, barcodeSvg, addToBatches };
+const api = { changes, searchIndex, search, r2, num, okNum, ident, itemKey, billKey, goodsRev, billRev, money, SIZE_LISTS, SIZE_FOR, SIZE_SETS, GENDERS, TYPES, LISTS, CATEGORIES, key, match, tidy, qtyOf, unitCost, calc, colourKey, problems, warnings, shortName, code128, barcodeSvg, addToBatches };
 if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(this);
