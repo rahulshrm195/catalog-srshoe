@@ -35,3 +35,11 @@ Then open https://catalog.srshoe.in/shop/ and log in. On the shop PC: Staff and 
 2. Save order gives the number PO-1001 and shows it to the owner at once. Then press Send on WhatsApp.
 3. When goods come, open the order and press Goods came. The purchase entry opens with what is still to come; change it to what the supplier's bill says.
 4. The order closes by itself when everything has come. If the rest will not come, press Close order and give the reason.
+
+## Shop performance
+
+1. Home, Shop performance, Set the target. Type one figure for the month. The app shares it over the days, with more for Saturday and Sunday (you choose how much more).
+2. For a festival or a holiday, tap that day's target in the table below. The other days share the rest.
+3. Everything else is worked out from the bills. Nothing is typed. Only bills made in this app are counted, not SiBi bills.
+4. Only the owner sees profit. It uses the purchase cost entered in this app. Pairs without a known cost are shown apart and never guessed.
+5. The accountant sees sales and targets, but no profit. Other staff do not see this page.
