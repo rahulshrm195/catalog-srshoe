@@ -66,6 +66,34 @@
       allow create: if erpBuyer() && request.resource.data.v == 1 && !exists(/databases/$(database)/documents/erp_purchases/$(id));
       allow update: if erpBuyer() && request.resource.data.v == resource.data.v + 1 && !exists(/databases/$(database)/documents/erp_purchases/$(id));
     }
+    // Orders to suppliers. Drafts can be changed or deleted; once ordered, the number stays, nothing is deleted,
+    // and every step is the next version with its own line in the owner's list.
+    match /erp_orders/{id} {
+      function n() { return request.resource.data; }
+      function line() {
+        let l = /databases/$(database)/documents/erp_log/$('o_' + id + '_' + string(n().rev));
+        return existsAfter(l) && !exists(l);
+      }
+      function numbered() {
+        let c = /databases/$(database)/documents/erp_counters/main; let last = getAfter(c).data.order;
+        return n().no == 'PO-' + string(last) && (!exists(c) || last > get(c).data.get('order', 1000))
+          && n().pairs is int && n().pairs > 0 && n().sentBy == erpMe().staffId && n().sentAt == request.time && line();
+      }
+      allow read: if erpBuyer() || erpBooks();
+      allow create: if erpBuyer() && n().rev == 1 && n().status == 'Draft' && n().no == '' && n().by == erpMe().staffId && n().at == request.time;
+      allow update: if erpBuyer() && n().rev == resource.data.rev + 1 && n().by == resource.data.by && n().at == resource.data.at
+        && (resource.data.status == 'Draft'
+          ? ((n().status == 'Draft' && n().no == '') || (n().status == 'Sent' && numbered()))
+          : (resource.data.status != 'Cancelled' && n().status in ['Sent', 'Closed', 'Cancelled'] && n().no == resource.data.no
+            && n().sentBy == resource.data.sentBy && n().sentAt == resource.data.sentAt && line()));
+      allow delete: if erpBuyer() && resource.data.status == 'Draft';
+    }
+    match /erp_orderphotos/{id} {
+      function order() { return get(/databases/$(database)/documents/erp_orders/$(id)).data.status; }
+      allow get: if erpBuyer() || erpBooks();
+      allow create, update: if erpBuyer() && order() in ['Draft', 'Sent'] && request.resource.data.by == erpMe().staffId;
+      allow delete: if erpBuyer() && order() == 'Draft';
+    }
     // Box count by a second person.
     match /erp_counts/{id} {
       allow read: if erpHere();
@@ -192,7 +220,8 @@
       allow create: if erpBuyer();
       allow update: if erpBuyer() && request.resource.data.purchase >= resource.data.purchase
         && request.resource.data.item >= resource.data.item
-        && request.resource.data.barcode >= resource.data.barcode;
+        && request.resource.data.barcode >= resource.data.barcode
+        && request.resource.data.get('order', 0) >= resource.data.get('order', 0);
     }
     match /erp_photos/{id} {
       // The photo shows the purchase rates, so after saving only the owner and accountant can open it.

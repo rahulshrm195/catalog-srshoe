@@ -28,3 +28,10 @@ Then open https://catalog.srshoe.in/shop/ and log in. On the shop PC: Staff and 
 4. Close the day under Cash and day closing. All bills must be sent first, so closing needs the internet. If it is down at night, close the next morning.
 5. The owner sets each customer's udhaar limit and old balance under Udhaar, and each supplier's old balance under Suppliers, Account.
 6. Buy carry bags as a purchase, type Carry bags. Below 50 left, the app says to order more.
+
+## Orders to suppliers
+
+1. Home, Orders to suppliers, New order. Pick the supplier and type the page as in the book: article, sizes (6-10), pairs per size (1, or a set such as 1-2-2-2-1), colours with a comma between them. Enter goes to the next box.
+2. Save order gives the number PO-1001 and shows it to the owner at once. Then press Send on WhatsApp.
+3. When goods come, open the order and press Goods came. The purchase entry opens with what is still to come; change it to what the supplier's bill says.
+4. The order closes by itself when everything has come. If the rest will not come, press Close order and give the reason.

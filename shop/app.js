@@ -1,5 +1,5 @@
 /* SR Shoes shop app: staff logins and purchase entry (billing is in bill.js). The database rules in firestore-shop.rules do the real protecting. */
-const VERSION = '0.5.0';
+const VERSION = '0.6.0';
 firebase.initializeApp({ apiKey: 'AIzaSyBtt5-5BfxTLUxjGWwS1kSGxY6d6heF0ng', authDomain: 'sr-shoes.firebaseapp.com', projectId: 'sr-shoes', messagingSenderId: '80079081348', appId: '1:80079081348:web:508c19766d6bdf5fbf57d1' });
 const LOCAL = location.hostname === 'localhost'; // tests only: a local copy of the database, never the real one
 const auth = firebase.auth(), db = firebase.firestore();
@@ -62,7 +62,7 @@ function loginScreen(err){
   };
   draw();
 }
-function stop(){ leave(); away = null; B = null; held = []; asks = {}; discs = []; cashAsks = []; FX = null; catalog = null; subs.forEach(f => f()); subs = []; me = null; items = null; D = null; counts = []; approvals = []; suppliers = []; }
+function stop(){ leave(); orders = []; O = null; OW = null; clearTimeout(ot); ot = 0; away = null; B = null; held = []; asks = {}; discs = []; cashAsks = []; FX = null; catalog = null; subs.forEach(f => f()); subs = []; me = null; items = null; D = null; counts = []; approvals = []; suppliers = []; }
 const ready = new Promise(r => document.readyState === 'loading' ? addEventListener('DOMContentLoaded', r) : r());
 auth.onAuthStateChanged(async u => {
   await ready; if (joining && u && me && me.offline) return; // the internet came back during a bill; rejoin() carries on
@@ -113,7 +113,7 @@ async function connect(){
   if (me.role !== 'accountant') listen(col('counts').where('status', '==', 'waiting'), s => { counts = s.docs.map(d => ({ id: d.id, ...d.data() })); redraw(); });
   if (can.owner()) listen(col('approvals').where('status', '==', 'asked'), s => { approvals = s.docs.map(d => ({ id: d.id, ...d.data() })); redraw(); });
   if (can.owner()) listen(col('discasks').where('status', '==', 'asked'), s => { discs = s.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })); redraw(); });
-  await billConnect(); header();
+  orderConnect(redraw); await billConnect(); header();
 }
 const loadSuppliers = () => col('suppliers').get().then(s => { suppliers = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => a.name.localeCompare(b.name)); });
 function header(){
@@ -137,6 +137,7 @@ function home(){
     ${canBill() ? t('billing', 'Billing', 'Make a bill') : ''}${t('bills', 'Bills', 'Find, exchange, print again')}
     ${dayTiles(t)}
     ${can.owner() ? t('approvals', 'Approvals', 'Discounts, returns, advances, purchases', approvals.length + discs.length + cashAsks.filter(x => x.status === 'asked').length) : ''}
+    ${can.buy() || can.books() ? t('orders', 'Orders to suppliers', 'What was ordered, what came', orderBadge()) : ''}
     ${can.buy() ? t('purchases', 'Purchases', 'Enter supplier bills, print stickers') : can.books() ? t('purchases', 'Purchases', 'Supplier bills entered') : ''}
     ${me.role !== 'accountant' ? t('counting', 'Count boxes', 'Check pairs received', myCounts().length) : ''}
     ${me.role !== 'accountant' ? t('stock', 'Items and stock', 'Items bought in this app') : ''}
@@ -285,7 +286,7 @@ VIEWS.purchase = async id => {
   const k = cost && cost.exists ? cost.data().rows : null;
   app.innerHTML = `<div class="row"><h1>${esc(p.no)} · ${esc(p.supplierName)}</h1><span style="flex:1"></span>${p.cancelled ? '<span class="tag b">Cancelled</span>' : `${can.owner() && cost.exists ? '<button id="fx">Correct</button><button id="cx" class="danger link">Cancel purchase</button>' : ''}<button id="st" class="main">Print stickers</button>`}</div>
     ${p.fix ? `<div class="box ${p.cancelled ? 'b' : ''}"><b>${p.cancelled ? 'Cancelled' : 'Corrected'} by ${esc(p.fix.byName)}, ${when(p.fix.at)}:</b> ${esc(p.fix.reason)}</div>` : ''}
-    <p class="muted">Bill ${esc(p.billNo)} of ${nice(p.billDate)}, received ${nice(p.recDate)}. Entered by ${esc(p.byName)}, boxes counted by ${esc(p.countedByName || 'nobody (owner entry)')}.</p>
+    <p class="muted">Bill ${esc(p.billNo)} of ${nice(p.billDate)}, received ${nice(p.recDate)}.${p.order ? ` Order <button class="link" data-go="order" data-arg="${esc(p.order)}">${esc(p.orderNo)}</button>.` : ''} Entered by ${esc(p.byName)}, boxes counted by ${esc(p.countedByName || 'nobody (owner entry)')}.</p>
     ${p.reason ? `<div class="box">Saved with a difference, approved by the owner: ${esc(p.reason)}</div>` : ''}
     <div class="card scroll"><table><tr><th>Code</th><th>Item</th><th>Sizes</th><th class="right">Pairs</th><th class="right">MRP</th><th class="right">Selling</th>${k ? '<th class="right">Real cost</th>' : ''}</tr>${p.lines.map((l, i) => `<tr><td>${esc(l.code)}</td><td>${esc(l.name)}</td><td>${l.moves.map(m => esc(m.size) + ': ' + m.qty).join(', ')}</td><td class="right">${l.qty}</td><td class="right">${l.mrp ? C.money(l.mrp) : '–'}</td><td class="right">${l.sell ? C.money(l.sell) : '–'}</td>${k ? `<td class="right">${C.money(k[i].real)}</td>` : ''}</tr>`).join('')}</table></div>
     <div class="card"><b>${p.pairs}</b> pairs or pieces · Bill total <b>${C.money(p.paperTotal)}</b> · ${esc(p.pay.status)}${p.pay.status !== 'Unpaid' ? ` ${C.money(p.pay.amount)} by ${esc(p.pay.mode)} ${esc(p.pay.ref)}` : ''}</div>${ph && ph.exists ? `<div class="card"><h2>Bill photo</h2><img src="${esc(ph.data().img)}" alt="Supplier bill" style="max-width:100%"></div>` : ''}${hist.length ? `<div class="card"><h2>History of changes</h2>${hist.map(h => `<p><b>${when(h.at)}, ${esc(h.byName)}:</b> ${esc(h.reason)}</p><ul>${h.changes.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`).join('')}</div>` : ''}`;
@@ -303,7 +304,7 @@ let kt = 0; const saveNote = t => { if ($('#sv')) $('#sv').textContent = t; };
 const NOT_YET = 'Not saved yet: no internet. Keep this page open';
 const keep = () => { if (fixing()){ FX.dirty = true; return saveNote('Not saved until you press Save correction'); } clearTimeout(kt); if (!late) saveNote('Saving…'); kt = setTimeout(autosave, window.SAVE_MS || 2000); };
 const autosave = () => writes.size ? keep() : flush(); // one at a time; without internet the latest typing waits here
-async function flush(){ if (kt && D && !clash) saveDraft().catch(() => {}); await Promise.allSettled([...writes]); }
+async function flush(){ if (ot) oSave().catch(() => {}); if (kt && D && !clash) saveDraft().catch(() => {}); await Promise.allSettled([...writes, oJob]); }
 /* Every save carries the next version number and this screen's own ID. The rules refuse a save made on top of an older version,
    so two people in one entry can't overwrite each other without seeing it. */
 const TAB = rid(); let base = { id: '', v: 0, tab: '' }, ver = 0, clash = false, closing = false, late = false; const writes = new Set();
@@ -336,7 +337,7 @@ async function twoScreens(id, x){
 }
 async function lock(){ if (fixing() && FX.dirty) loginScreen.msg = (loginScreen.msg ? loginScreen.msg + '. ' : '') + 'The correction to ' + FX.no + ' was not saved'; await Promise.race([Promise.allSettled([flush(), ...pending]), new Promise(r => setTimeout(r, 5000))]); if (auth.currentUser) return auth.signOut(); const m = loginScreen.msg; loginScreen.msg = ''; stop(); loginScreen(m); }
 document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
-addEventListener('beforeunload', e => { if (kt || writes.size || unsent.length || (fixing() && FX.dirty)){ flush(); e.preventDefault(); } });
+addEventListener('beforeunload', e => { if (kt || ot || (OW && view === 'orderedit') || writes.size || unsent.length || (fixing() && FX.dirty)){ flush(); e.preventDefault(); } });
 const opt = (L, v, empty = 'Pick') => `<option value="">${empty}</option>` + L.map(x => `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('');
 let E = { count: null, appr: null };
 VIEWS.entry = async () => {
@@ -354,6 +355,7 @@ function drawEntry(){
   const d = D, f = (k, label, extra = '') => `<label>${label}<input data-d="${k}" value="${esc(d[k])}" ${extra}></label>`;
   app.innerHTML = `<div class="row"><h1>${fixing() ? 'Correct ' + esc(FX.no) : 'Purchase entry'}</h1><span style="flex:1"></span><span class="muted small" id="sv">${fixing() ? '' : 'Saves by itself while you type'}</span></div>${fixing() ? '<div class="box">Change only what is wrong. Stock changes when you press Save correction, and the old version is kept. For a wrong article name, brand or “For”, press “Not this article?”.</div>' : ''}${catalog ? '' : '<div class="box">The catalog list could not be loaded, so old articles may not show in the search. Go Home and open the entry again before adding a new article.</div>'}
   <datalist id="l-brands">${lists.brands.map(x => `<option value="${esc(x)}">`).join('')}</datalist><datalist id="l-styles">${lists.styles.map(x => `<option value="${esc(x)}">`).join('')}</datalist><datalist id="l-racks">${lists.racks.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+  ${d.order && !fixing() ? `<div class="box g">For order <b>${esc(d.orderNo)}</b>. The boxes show what was ordered and has not come yet. Change them to what the supplier’s bill says.</div>` : ''}
   <div class="card"><h2>1. Bill details</h2><div class="grid">
     <label>Supplier<select data-d="supplierId"><option value="">Pick</option>${suppliers.map(s => `<option value="${s.id}" ${s.id === d.supplierId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
     ${f('billNo', 'Supplier bill no.')}${f('billDate', 'Bill date', `type="date" max="${today()}"`)}${f('recDate', 'Received date', `type="date" max="${today()}"`)}${f('paperPairs', 'Pairs or pieces on bill', 'inputmode="numeric"')}
@@ -377,7 +379,7 @@ function artHtml(a, i){
   ${bag ? '' : `<label>Article no. or name<input data-a="article" value="${esc(a.article)}" autocomplete="off" ${dis('article')}></label><label>Brand<input data-a="brand" list="l-brands" value="${esc(a.brand)}" ${dis('brand')}></label>${s('category', 'Category', categories)}${a.type === 'Footwear' ? `<label>Style<input data-a="style" list="l-styles" value="${esc(a.style)}"></label>${s('gender', 'For', C.GENDERS)}` : ''}<label>Size list<select data-a="sizes">${opt(Object.keys(C.SIZE_LISTS).filter(x => x !== 'Carry bag'), sizeName(a))}</select></label><label>Rack<input data-a="rack" list="l-racks" value="${esc(a.rack)}"></label>`}
   ${w('disc', 'Discount % on bill rate', 'inputmode="decimal"')}${w('gst', 'GST %', 'inputmode="decimal"')}<label>Rates on the bill are<select data-a="incl"><option value="">before GST</option><option value="1" ${a.incl ? 'selected' : ''}>includes GST</option></select></label></div><div class="res hidden" data-res></div>
   ${sz.length ? `<div class="scroll" style="margin-top:12px"><table class="g"><tr>${bag ? '' : '<th>Colour</th><th>MRP ₹</th>'}<th>Bill rate ₹</th>${bag ? '' : '<th>Sell at ₹</th>'}${sz.map(x => `<th class="c">${esc(x)}</th>`).join('')}<th class="right">Pairs</th><th class="right">Cost ₹</th><th></th></tr>
-  ${a.rows.map(r => `<tr data-rid="${r.rid}">${bag ? '' : `<td><button class="cbtn" data-do="colour">${r.colours.length ? esc(r.colours.join(' / ')) : a.type === 'Footwear' ? 'Pick colour' : 'Colour (optional)'}${r.code ? `<br><span class="muted small">${esc(r.code)}</span>` : ''}</button></td><td class="n"><input data-r="mrp" value="${esc(r.mrp)}" inputmode="decimal"></td>`}<td class="n"><input data-r="rate" value="${esc(r.rate)}" inputmode="decimal"></td>${bag ? '' : `<td class="n"><input data-r="sell" value="${esc(r.sell)}" inputmode="decimal"></td>`}
+  ${a.rows.map(r => `<tr data-rid="${r.rid}">${bag ? '' : `<td><button class="cbtn" data-do="colour">${r.colours.length ? esc(r.colours.join(' / ')) : r.shade ? 'Pick colour<br><span class="muted small">' + esc(r.shade) + '</span>' : a.type === 'Footwear' ? 'Pick colour' : 'Colour (optional)'}${r.code ? `<br><span class="muted small">${esc(r.code)}</span>` : ''}</button></td><td class="n"><input data-r="mrp" value="${esc(r.mrp)}" inputmode="decimal"></td>`}<td class="n"><input data-r="rate" value="${esc(r.rate)}" inputmode="decimal"></td>${bag ? '' : `<td class="n"><input data-r="sell" value="${esc(r.sell)}" inputmode="decimal"></td>`}
     ${sz.map(x => `<td class="q"><input data-q="${esc(x)}" value="${esc(r.q[x])}" inputmode="numeric" aria-label="Size ${esc(x)}"></td>`).join('')}<td class="right"><b data-t="qty"></b></td><td class="right" data-t="cost"></td>
     <td style="white-space:nowrap">${sets ? `<select data-set style="width:112px"><option value="">Size set</option>${Object.keys(sets).map(k => `<option>${k}</option>`).join('')}</select>` : ''}${bag ? '' : '<button class="link" data-do="copy">Copy</button>'}${a.rows.length > 1 ? '<button class="link danger" data-do="del">Remove</button>' : ''}</td></tr>`).join('')}</table></div>${bag ? '' : '<button class="link" data-do="addrow">+ Add colour</button>'}` : '<p class="muted small">Pick who it is for, or the size list, to see the size boxes.</p>'}</div>`;
 }
@@ -464,14 +466,14 @@ function stockIn(d, c, flat, now, n, no, was){
     const k = costs[code] = costs[code] || {}; add.moves.forEach(m => { k[m.id] = k[m.id] || { v: 0, q: 0 }; k[m.id].v += row.real * m.qty; k[m.id].q += m.qty; });
     const name = names[code] = [it.brand, it.article, it.colours.join('/')].filter(Boolean).join(' ');
     if (!bag && add.moves.some(m => m.old !== C.num(r.sell))) prices.push({ code, name, mrp: C.num(r.mrp), sell: C.num(r.sell), cost: row.real, old: (add.moves.find(m => m.old != null) || {}).old ?? null });
-    return { code, name, type: it.type, brand: it.brand, article: it.article, colours: it.colours, qty: row.qty, mrp: bag ? 0 : C.num(r.mrp), sell: bag ? 0 : C.num(r.sell), moves: add.moves.map(({ id, size, qty }) => ({ id, size, qty })) };
+    return { ol: r.ol || '', code, name, type: it.type, brand: it.brand, article: it.article, colours: it.colours, qty: row.qty, mrp: bag ? 0 : C.num(r.mrp), sell: bag ? 0 : C.num(r.sell), moves: add.moves.map(({ id, size, qty }) => ({ id, size, qty })) };
   });
   return { lines, costs, names, prices };
 }
 function billFields(d, c){
   const amount = d.pay.status === 'Paid' ? c.paper : d.pay.status === 'Part paid' ? C.num(d.pay.amount) : 0;
   return { supplierId: d.supplierId, supplierName: d.supplierName, billNo: d.billNo.trim(), billNoKey: C.key(d.billNo), billKey: C.billKey(d.supplierId, d.billNo, d.billDate), billDate: d.billDate, recDate: d.recDate, pairs: c.pairs, paperPairs: C.num(d.paperPairs), calcTotal: c.total, paperTotal: c.paper, goodsRev: C.goodsRev(d), billRev: C.billRev(d), photo: d.photo || '',
-    pay: { status: d.pay.status, amount, mode: amount ? d.pay.mode : '', ref: amount ? String(d.pay.ref || '').trim() : '' } };
+    order: d.order || '', orderNo: d.orderNo || '', pay: { status: d.pay.status, amount, mode: amount ? d.pay.mode : '', ref: amount ? String(d.pay.ref || '').trim() : '' } };
 }
 /* Purchase prices, and the whole entry as typed so the owner can open it again to correct it. Purchase staff can't read this. */
 function costFields(d, c, flat){
@@ -529,7 +531,7 @@ async function post(btn){
       return rec;
     });
     if (items) Object.entries(now).forEach(([code, x]) => items[code] = { ...x, code }); index = null;
-    D = null; toast(saved.no + ' saved. Stock added'); go('stickers', saved);
+    D = null; toast(saved.no + ' saved. Stock added'); if (saved.order) await orderCheck(saved.order).catch(e => console.warn('order', e.message)); go('stickers', saved);
     } finally { closing = false; }
   });
 }
@@ -622,13 +624,17 @@ async function fromList(name, text){
   return await busy(null, async () => { const ref = col('lists').doc(name);
     lists[name] = await allOrNothing(async tx => { const s = await tx.get(ref), L = s.exists ? s.data().items : C.LISTS[name]; const out = L.includes(v) ? L : [...L, v]; tx.set(ref, { items: out }); tx.set(col('log').doc(), log('list', 'Added to ' + name + ': ' + v)); return out; }); return v; }) || '';
 }
+/* Articles matching the typed words: the shop's own first, then the old catalog. */
+function findArts(text){
+  const words = text.toLowerCase().split(/\s+/).map(C.key).filter(Boolean); if (words.join('').length < 2) return [];
+  if (!index || index.items !== items || index.catalog !== catalog) index = { items, catalog, mine: C.searchIndex(Object.values(items || {}).filter(i => i.code !== 'BAG'), i => [i.brand, i.article, ...(i.colours || []), i.code].join('')), old: C.searchIndex((catalog || []).filter(p => !(items || {})[p.id]), p => [p.displayName, p.rawName, p.brand, p.color, p.id].join('')) };
+  const own = C.search(index.mine, words, 12); return [...own, ...C.search(index.old, words, 12 - own.length).map(fromCatalog)].slice(0, 12);
+}
+const hitsHtml = L => L.map((i, n) => `<button data-hit="${n}">${i.img ? `<img class="th" src="${esc(i.img)}" loading="lazy" alt="">` : '<span class="th"></span>'}<span><b>${esc([i.brand, i.article].filter(Boolean).join(' '))}</b><br><span class="muted small">${esc(i.code)} · ${esc((i.colours || []).join(' / ') || 'colour not set')}</span></span></button>`).join('');
 let index = null; // ready-made search text; made again after new items or a new catalog
 function searchArt(el, a){
-  const box = $('[data-res]', el.closest('[data-aid]')), words = el.value.toLowerCase().split(/\s+/).map(C.key).filter(Boolean);
-  if (words.join('').length < 2){ box.classList.add('hidden'); return; }
-  if (!index || index.items !== items || index.catalog !== catalog) index = { items, catalog, mine: C.searchIndex(Object.values(items || {}).filter(i => i.code !== 'BAG'), i => [i.brand, i.article, ...(i.colours || []), i.code].join('')), old: C.searchIndex((catalog || []).filter(p => !(items || {})[p.id]), p => [p.displayName, p.rawName, p.brand, p.color, p.id].join('')) };
-  const own = C.search(index.mine, words, 12), L = [...own, ...C.search(index.old, words, 12 - own.length).map(fromCatalog)].slice(0, 12);
-  box.classList.toggle('hidden', !L.length); box.innerHTML = '<div class="muted small" style="padding:6px 12px">Already in the shop? Pick it. If not, keep typing the new name.</div>' + L.map((i, n) => `<button data-hit="${n}">${i.img ? `<img class="th" src="${esc(i.img)}" loading="lazy" alt="">` : '<span class="th"></span>'}<span><b>${esc([i.brand, i.article].filter(Boolean).join(' '))}</b><br><span class="muted small">${esc(i.code)} · ${esc((i.colours || []).join(' / ') || 'colour not set')}</span></span></button>`).join('');
+  const box = $('[data-res]', el.closest('[data-aid]')), L = findArts(el.value); box.classList.toggle('hidden', !L.length); if (!L.length) return;
+  box.innerHTML = '<div class="muted small" style="padding:6px 12px">Already in the shop? Pick it. If not, keep typing the new name.</div>' + hitsHtml(L);
   $$('[data-hit]', box).forEach(b => b.onclick = () => { const i = L[b.dataset.hit]; Object.assign(a, { type: i.type || (['Socks', 'Belts', 'Wallets', 'Kiwi', 'Lace'].includes(i.category) ? 'Accessories' : 'Footwear'), article: i.article, brand: i.brand || '', category: i.category || '', style: i.style || '', gender: i.gender || '', sizes: i.sizeList || '', rack: i.rack || '', img: i.img || '', lock: { article: true, brand: !!i.brand, gender: !!i.gender } });
     if (a.type === 'Accessories' && !a.sizes) a.sizes = 'One size'; const bs = Object.values(i.batches || {}), l = bs[bs.length - 1]; let w = a.rows.find(x => !C.qtyOf(x) && !x.code); if (!w){ w = blankRow(); a.rows.push(w); }
     Object.assign(w, { code: i.code, fix: (i.colours || []).length > 0, colours: i.colours || [], mrp: l ? String(l.m) : w.mrp, sell: l ? String(l.r) : w.sell }); keep(); redrawArt(a); });
@@ -639,7 +645,7 @@ app.addEventListener('click', async e => {
   const act = b.dataset.do; if (!act) return; const { a, r } = find(b);
   if (act === 'delart'){ if (await sure('Remove this article?', 'Remove')){ D.articles = D.articles.filter(x => x !== a); keep(); drawEntry(); } return; }
   if (act === 'addrow') a.rows.push(blankRow());
-  if (act === 'copy') a.rows.splice(a.rows.indexOf(r) + 1, 0, { ...r, rid: rid(), code: '', fix: false, colours: [], q: { ...r.q } });
+  if (act === 'copy') a.rows.splice(a.rows.indexOf(r) + 1, 0, { ...r, rid: rid(), ol: '', shade: '', code: '', fix: false, colours: [], q: { ...r.q } });
   if (act === 'del') a.rows = a.rows.filter(x => x !== r);
   if (act === 'colour'){ const v = await pickColours(r.colours); if (!v) return; if (C.colourKey(v) !== C.colourKey(r.colours) && r.fix){ r.code = ''; r.fix = false; } r.colours = v; }
   if (act === 'unlock'){ if (!await sure('Use this as a different, new article? Its old item code will not be used.', 'Yes, new article')) return; a.lock = {}; a.img = ''; a.rows.forEach(x => { x.code = ''; x.fix = false; }); }
