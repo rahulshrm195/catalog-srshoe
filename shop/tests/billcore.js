@@ -1,0 +1,11 @@
+// Bill calculations. Run: node shop/tests/billcore.js
+const B=require('../billcore.js'),a=require('assert'),L=(rate,qty=1,disc='',discType='%',o={})=>({code:'S1',bar:'1',name:'x',size:'8',rate,qty,disc,discType,...o});
+const b=(lines,o={})=>({lines,disc:'',discType:'₹',sm:'m',mobile:'',pay:{mode:'Cash'},...o});
+let c=B.calcBill(b([L(999),L(499,2,'10')],{disc:'100'}));a.equal(c.gross,1997);a.equal(c.exact,1797.2);a.equal(c.total,1797);a.equal(c.roundOff,-.2);a.equal(c.pairs,3);a.equal(c.off,199.8);
+// shared bill discount always adds up to the paisa, for thousands of random bills
+for(let i=0;i<5000;i++){const n=1+i%9,x=b(Array.from({length:n},(_,j)=>L(49+((i*37+j*91)%2900),1+(i+j)%4,String((i+j)%16),j%3?'%':'₹')),{disc:String(i%97),discType:i%2?'%':'₹'});const r=B.calcBill(x),s=r.L.reduce((t,y)=>t+y.net,0);a(Math.abs(s-r.exact)<.001,'sum '+i);a(r.L.every(y=>y.net>=-.01),'minus '+i);a(Math.abs(r.gross-r.off+r.roundOff-r.total)<.001);a(Math.abs(r.roundOff)<=.5)}
+a.equal(B.calcBill(b([L(1000,1,'15')])).maxOff,15);a(B.calcBill(b([L(1000,1,'15')],{disc:'1'})).maxOff>15);
+const P=(x,o)=>B.billProblems(b(x,o)).map(z=>z.at);a.deepEqual(P([L(999)]),[]);a.deepEqual(P([]),['scan']);a.deepEqual(P([L(999)],{sm:''}),['sm']);a.deepEqual(P([L(999)],{mobile:'12345'}),['mobile']);a.deepEqual(P([L(999)],{pay:{mode:'Cash',received:'500'}}),['received']);a.deepEqual(P([L(999)],{pay:{mode:'UPI'}}),['upiok']);a.deepEqual(P([L(999)],{pay:{mode:'Split',cash:'500',upi:'400',ok:true}}),['cash']);a.deepEqual(P([L(999)],{pay:{mode:'Split',cash:'500',upi:'499',ok:true}}),[]);a.deepEqual(P([L(999,1,'100')]),['scan']);a.deepEqual(P([L(999,1,'-5')]),['scan']);a.deepEqual(P([L(999,1,'999','₹')]),['scan']);
+a.deepEqual(B.calcPay({mode:'Split',cash:'500',upi:'499',received:'600'},999),{mode:'Split',cash:500,upi:499,card:0,received:600,change:100,ref:''});a.equal(B.calcPay({mode:'Cash',received:'2000'},1797).change,203);
+a.deepEqual(B.autoBags([L(9,1,'','%',{category:'Chappals'})]),{Small:1});a.deepEqual(B.autoBags([L(9,1,'','%',{category:'Formal'})]),{Medium:1});a.deepEqual(B.autoBags([L(9,2)]),{Large:1});a.deepEqual(B.autoBags([L(9,2,'','%',{type:'Accessories'})]),{});
+a.equal(B.upiLink('shop@okaxis',999,'SR'),'upi://pay?pa=shop@okaxis&pn=SR%20Shoes&am=999.00&cu=INR&tn=SR');console.log('bill calculations ok');

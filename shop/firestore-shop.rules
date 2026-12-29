@@ -152,7 +152,21 @@
     match /erp_items/{code} {
       allow read: if erpHere();
       allow create: if erpOwner() || (erpBuyer() && erpBuying(code));
-      allow update: if erpOwner() || (erpBuyer() && erpBuying(code));
+      allow update: if erpOwner() || (erpBuyer() && erpBuying(code)) || (erpHere() && sold());
+      // A sale takes out exactly the pairs written in its bill, saved in the same write, and touches nothing else.
+      function sold() {
+        let d = request.resource.data; let o = resource.data; let bill = /databases/$(database)/documents/erp_bills/$(d.lastBill);
+        let s = getAfter(bill).data.sold[code]; let k = s.keys();
+        return !exists(bill) && k.size() <= 10
+          && d.diff(o).affectedKeys().hasOnly(['batches', 'lastBill', 'updatedAt'])
+          && d.batches.diff(o.batches).affectedKeys().hasOnly(k)
+          && one(d, o, s, k, 0) && one(d, o, s, k, 1) && one(d, o, s, k, 2) && one(d, o, s, k, 3) && one(d, o, s, k, 4)
+          && one(d, o, s, k, 5) && one(d, o, s, k, 6) && one(d, o, s, k, 7) && one(d, o, s, k, 8) && one(d, o, s, k, 9);
+      }
+      function one(d, o, s, k, i) {
+        return k.size() <= i || (s[k[i]] > 0 && d.batches[k[i]].q == o.batches[k[i]].q - s[k[i]]
+          && d.batches[k[i]].diff(o.batches[k[i]]).affectedKeys().hasOnly(['q']));
+      }
     }
     // Brand + article + colour -> item code, so two people can't create the same item twice.
     match /erp_itemkeys/{key} {
@@ -179,6 +193,68 @@
       allow get: if erpBooks() || open();
       allow create: if erpOwner() || open();
       allow delete: if open();
+    }
+    // Bill numbers. Each counter PC has its own series; a number is used once and none is skipped.
+    match /erp_series/{s} {
+      allow read: if erpHere();
+      allow create: if erpOwner();
+      allow update: if (erpOwner() && request.resource.data.last == resource.data.last)
+        || (erpHere() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['last'])
+          && request.resource.data.last == resource.data.last + 1
+          && getAfter(/databases/$(database)/documents/erp_bills/$(s + '-' + string(request.resource.data.last))).data.at == request.time);
+    }
+    match /erp_bills/{no} {
+      function b() { return request.resource.data; }
+      function number() {
+        let s = get(/databases/$(database)/documents/erp_series/$(b().series)).data;
+        return no == b().no && no == b().series + '-' + string(b().seq) && s.last == b().seq - 1 && s.device == b().device
+          && getAfter(/databases/$(database)/documents/erp_series/$(b().series)).data.last == b().seq
+          && get(/databases/$(database)/documents/erp_devices/$(b().device)).data.active == true
+          && (erpMe().role == 'owner' || get(/databases/$(database)/documents/erp_sessions/$(erpSid())).data.device == b().device);
+      }
+      function sums() {
+        return b().total >= 0 && b().pairs is int && b().pairs > 0 && b().lines.size() > 0 && b().off >= 0
+          && math.abs(b().gross - b().off + b().roundOff - b().total) < 0.01 && math.abs(b().roundOff) <= 0.5
+          && b().pay.cash >= 0 && b().pay.upi >= 0 && b().pay.card >= 0
+          && math.abs(b().pay.cash + b().pay.upi + b().pay.card - b().total) < 0.01;
+      }
+      // Up to 15% is the staff's own; more needs the owner's yes to exactly this bill.
+      function discount() {
+        return (b().maxOff <= 15 && b().off <= b().gross * 0.15 + 0.01) || okayed(get(/databases/$(database)/documents/erp_discasks/$(b().uid)).data);
+      }
+      function okayed(a) { return a.status == 'yes' && a.okRev == b().rev && a.total == b().total; }
+      allow read: if erpHere();
+      allow create: if erpHere() && erpMe().role != 'accountant' && b().sentBy == erpMe().staffId && b().at == request.time
+        && !('cancelled' in b()) && !('payFix' in b()) && number() && sums() && discount();
+      // A saved bill never changes, except: the owner cancels it, or staff correct cash/UPI/card within a day.
+      allow update: if !('cancelled' in resource.data) && ((erpOwner() && cancels()) || (erpHere() && erpMe().role != 'accountant' && paysOther()));
+      allow delete: if false;
+      function cancels() {
+        return b().diff(resource.data).affectedKeys().hasOnly(['cancelled']) && b().cancelled.at == request.time && b().cancelled.reason.size() > 0
+          && getAfter(/databases/$(database)/documents/erp_log/$('b_' + no)).data.at == request.time;
+      }
+      function paysOther() {
+        let n = resource.data.get('payFix', {'n': 0}).n + 1;
+        return b().diff(resource.data).affectedKeys().hasOnly(['pay', 'payFix']) && sums()
+          && b().payFix.n == n && b().payFix.by == erpMe().staffId && b().payFix.at == request.time && b().payFix.was == resource.data.pay
+          && resource.data.at > request.time - duration.value(1, 'd')
+          && getAfter(/databases/$(database)/documents/erp_log/$('b_' + no + '_' + string(n))).data.at == request.time;
+      }
+    }
+    // A discount above the staff limit, waiting for the owner. Only the owner can set okRev.
+    match /erp_discasks/{id} {
+      allow read: if erpHere();
+      allow create, update: if erpOwner() || (erpHere() && request.resource.data.status in ['asked', 'dropped'] && request.resource.data.by == erpMe().staffId && !('okRev' in request.resource.data));
+    }
+    // Photo of a shoe that was not in the system, saved with its bill.
+    match /erp_billphotos/{id} {
+      allow read: if erpBooks();
+      allow create: if erpHere() && getAfter(/databases/$(database)/documents/erp_bills/$(id.split('_')[0])).data.at == request.time;
+    }
+    // Shop phone, UPI ID and the words under the receipt.
+    match /erp_settings/{id} {
+      allow read: if erpHere();
+      allow write: if erpOwner();
     }
     // Activity log: everyone can add their own lines, only the owner reads, nobody can change it.
     match /erp_log/{id} {
