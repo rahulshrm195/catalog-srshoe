@@ -5,7 +5,7 @@ const num = v => { const n = parseFloat(String(v ?? '').replace(/[,₹\s]/g, '')
 /* A clean amount: digits with up to 2 decimals, commas only where Indian numbers have them (1,00,000). Blank is fine here. */
 const okNum = v => /^(((\d{1,2},)(\d{2},)*\d{3}|\d+)(\.\d{0,2})?|\.\d{1,2})?$/.test(String(v ?? '').trim().replace(/^₹\s*/, ''));
 const whole = v => /^\d*$/.test(String(v ?? '').trim());
-const money = n => '₹' + (Math.round(n * 100) / 100).toLocaleString('en-IN', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
+const money = n => (n < 0 ? '− ₹' : '₹') + Math.abs(Math.round(n * 100) / 100).toLocaleString('en-IN', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
 const range = (a, b, s = '') => Array.from({ length: b - a + 1 }, (_, i) => (a + i) + s);
 
 const SIZE_LISTS = {
@@ -188,6 +188,6 @@ function changes(o, n){
 /* Text search over many items: the words are prepared once, not on every key press. */
 const searchIndex = (list, text) => list.map(x => ({ x, k: key(text(x)) }));
 function search(index, words, limit){ const out = []; for (const e of index) if (words.every(w => e.k.includes(w))){ out.push(e.x); if (out.length >= limit) break; } return out; }
-const api = { changes, searchIndex, search, r2, num, okNum, ident, itemKey, billKey, goodsRev, billRev, money, SIZE_LISTS, SIZE_FOR, SIZE_SETS, GENDERS, TYPES, LISTS, CATEGORIES, key, match, tidy, qtyOf, unitCost, calc, colourKey, problems, warnings, shortName, code128, barcodeSvg, addToBatches };
+const api = { hash, changes, searchIndex, search, r2, num, okNum, ident, itemKey, billKey, goodsRev, billRev, money, SIZE_LISTS, SIZE_FOR, SIZE_SETS, GENDERS, TYPES, LISTS, CATEGORIES, key, match, tidy, qtyOf, unitCost, calc, colourKey, problems, warnings, shortName, code128, barcodeSvg, addToBatches };
 if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(this);
