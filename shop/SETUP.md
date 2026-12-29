@@ -43,3 +43,21 @@ Then open https://catalog.srshoe.in/shop/ and log in. On the shop PC: Staff and 
 3. Everything else is worked out from the bills. Nothing is typed. Only bills made in this app are counted, not SiBi bills.
 4. Only the owner sees profit. It uses the purchase cost entered in this app. Pairs without a known cost are shown apart and never guessed.
 5. The accountant sees sales and targets, but no profit. Other staff do not see this page.
+
+## Trial beside SiBi
+
+1. Make the real bill in SiBi first and take the money once. Then make the same bill in the app and type the SiBi bill number. For a bill that is not in SiBi, tick Practice bill.
+2. Trial receipts say TRIAL and are not given to the customer. The app shows no payment code during the trial.
+3. Each evening the owner opens Compare with SiBi, types SiBi's figures of the day (net sale at least) and presses Save and compare. Two columns copied from Excel, bill number and amount, show which bill is different.
+4. Trial bills change only this app's own stock, cash and udhaar. SiBi, Hisab and the catalog are never written to.
+
+## Security and exceptions (owner only)
+
+1. Home, Security and exceptions. Red means look now, orange means check. Every line is a reason to check, not proof.
+2. Mark as reviewed asks for a remark. The line and all remarks stay saved.
+3. Cleared bills, removed items, reprints, wrong PINs and approved computers are written down by themselves, also without internet (they are sent later).
+
+## Backup
+
+Staff and shop PC, Download a backup. Do this once a week on the owner's own computer, and keep the file private: it holds customer numbers and purchase costs. Photos are not in it.
+If the counter PC breaks: approve the new PC and press Start billing on this computer. It gets its own number series (TRB-1001). Bills still marked "not sent yet" on the broken PC exist only there, so compare its printed receipts with the Bills list.
