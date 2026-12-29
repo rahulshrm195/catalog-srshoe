@@ -8,7 +8,7 @@ Do this at https://console.firebase.google.com, project **sr-shoes**. It takes f
    - Collection ID: `erp_users`
    - Document ID: paste your User UID
    - Fields: `name` (string) your name; `role` (string) `owner`; `active` (boolean) `true`; `staffId` (string) `owner`
-4. **Add the locks.** Firestore Database → Rules. Replace everything there with the complete text printed by `shop/tests/full-rules.sh`, then Publish. It holds the catalog rule unchanged plus the shop app's rules. To go back, publish the old text, or pick the older version in the list on the left.
+4. **Add the locks.** Firestore Database → Rules. Replace everything there with the complete text printed by `shop/tests/full-rules.sh`, then Publish. It holds the catalog rule plus the shop app's rules. To go back, publish the old text, or pick the older version in the list on the left.
 
 Then open https://catalog.srshoe.in/shop/ and log in. On the shop PC: Staff and shop PC → Approve this computer → Add staff.
 
@@ -46,9 +46,11 @@ Then open https://catalog.srshoe.in/shop/ and log in. On the shop PC: Staff and 
 
 ## Trial beside SiBi
 
-1. Make the real bill in SiBi first and take the money once. Then make the same bill in the app and type the SiBi bill number. For a bill that is not in SiBi, tick Practice bill.
+1. Make the real bill in SiBi first and take the money once. Then make the same bill in the app and type the SiBi bill number. For learning, tick **Practice bill**: it gets no bill number and changes no stock, cash, udhaar or report. Practice bills have their own list under Bills.
 2. Trial receipts say TRIAL and are not given to the customer. The app shows no payment code during the trial.
-3. Each evening the owner opens Compare with SiBi, types SiBi's figures of the day (net sale at least) and presses Save and compare. Two columns copied from Excel, bill number and amount, show which bill is different.
+3. Each evening the owner opens Compare with SiBi, types SiBi's figures of the day and presses Save and compare. Two columns copied from Excel, bill number and amount, show which bill is different. Nothing is rounded: one paisa is a difference.
+   - **Pending verification**: nothing typed yet. **Partially verified**: what was typed fits, but some figures are missing. **Totals matched**: bills, net sale, discount, cash, UPI and card (and udhaar and returns, if any) all fit. **Fully reconciled**: that, and every bill one by one, and the day is closed. **Difference found**: something does not fit.
+   - The same SiBi number on two counters: the first bill to reach the database counts. The other is kept, marked **Not counted**, and shown to the owner in red. If it was another sale, make it again with the right number.
 4. Trial bills change only this app's own stock, cash and udhaar. SiBi, Hisab and the catalog are never written to.
 
 ## Security and exceptions (owner only)
@@ -57,7 +59,44 @@ Then open https://catalog.srshoe.in/shop/ and log in. On the shop PC: Staff and 
 2. Mark as reviewed asks for a remark. The line and all remarks stay saved.
 3. Cleared bills, removed items, reprints, wrong PINs and approved computers are written down by themselves, also without internet (they are sent later).
 
-## Backup
+## Who may do what
 
-Staff and shop PC, Download a backup. Do this once a week on the owner's own computer, and keep the file private: it holds customer numbers and purchase costs. Photos are not in it.
-If the counter PC breaks: approve the new PC and press Start billing on this computer. It gets its own number series (TRB-1001). Bills still marked "not sent yet" on the broken PC exist only there, so compare its printed receipts with the Bills list.
+Staff and shop PC, Change, has two ticks for each person: **May make bills** and **May update the customer catalog**.
+Owner, manager and counter staff may make bills unless switched off. Purchase staff only when ticked. Stock counting staff and the accountant never.
+
+## New locks (rules of version 0.9.0, publish only after the owner agrees)
+
+They let only a permitted login change the customer catalog, and let the database itself refuse bills by staff without the billing tick and a SiBi number used twice. Customers see no change.
+
+1. First check the two ticks for every person. Whoever does the daily stock import needs **May update the customer catalog**.
+2. Firebase console → Firestore Database → Rules. Replace everything with the text printed by `shop/tests/full-rules.sh`, then Publish.
+3. Open the catalog's Admin page. After the PIN it now asks for a user ID and PIN of the shop app. Do one stock import to check.
+4. To go back, pick the older version in the list on the left of the Rules page. The app works with both.
+
+## Old stock from SiBi (owner only)
+
+Home, Old stock from SiBi. Paste the stock list from Excel, check the columns, press Check. Nothing is saved before the last button. Codes also bought in this app are left out and listed, so nothing is added twice. It can be repeated with a newer file: the stock is set, never added, and pairs sold in the app after the file was made are taken off.
+
+## Backup and getting it back
+
+1. Staff and shop PC, Download a backup, once a week on the owner's own computer. Tick **Full backup** to add photos and the customer catalog. Keep the file private: it holds customer numbers and purchase costs. PINs are not in it.
+2. Bills not sent yet are only on the counter PC. If the internet is down for long: Bills, **Save unsent bills to a file**, and copy it to a pen drive. The owner can send that file from any computer: Staff and shop PC, Send bills from a file. Sending twice is harmless.
+3. If the counter PC breaks: approve the new PC and press Start billing on this computer. It gets its own number series (TRB-1001). Send the saved file before switching off the old PC in the app.
+4. `shop/tools/restore.js` puts a backup into a test copy on a computer and refuses to touch the real database. After a real loss, ask for help first; login accounts live in Firebase Authentication, so staff may need new PINs.
+
+## First day in the shop: checklist
+
+| # | What | Done when |
+|---|---|---|
+| 1 | **Product import**: SiBi stock list with barcodes, pasted under Old stock from SiBi | The rows left out have been read and explained |
+| 2 | **Opening inventory**: import while the shop is closed | Pairs equal SiBi's total; 20 boxes from different racks scan with the right name, size and price |
+| 3 | **Staff permissions**: two ticks for every person | Each person logs in once on the shop PC with the internet on |
+| 4 | **Barcode scanner**: scan 5 old and 5 new stickers | Each adds one line, and the scanner presses Enter by itself |
+| 5 | **Receipt printer**: 80 mm, default in Windows | A practice bill prints whole and cuts |
+| 6 | **Opening cash**: count the drawer, Open the day | The count is written down by two people |
+| 7 | **Trial billing**: 3 practice bills each, then real sales in SiBi first and the app second | Every trial bill has its SiBi number; practice bills are only in their own list |
+| 8 | **Daily SiBi reconciliation**: close the day, then Compare with SiBi | The day says Fully reconciled, or each difference has a reason |
+| 9 | **Owner security review**: Security and exceptions, every evening | No red line without a remark |
+| 10 | **Backup and recovery**: full backup on the owner's computer | The file is there. Pull the network cable, make one trial bill, plug it in: the bill arrives once |
+
+SiBi stays the official billing until ten days in a row are Fully reconciled and the owner says so.

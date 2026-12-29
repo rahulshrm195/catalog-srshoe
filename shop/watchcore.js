@@ -13,11 +13,12 @@ function goneOf(gone, lines){
 function gaps(seqs, last){ const S = [...new Set(seqs)].sort((a, b) => a - b), out = []; if (!S.length) return out; for (let n = S[0]; n <= Math.max(S[S.length - 1], last || 0) && out.length < 50; n++) if (!S.includes(n)) out.push(n); return out; }
 /* bills, logs, days, cash: everything of the chosen days. series: { TR: last number used }, only when the last day is today. hours: [open, close]. */
 function events({ bills, logs, days, cash, series = {}, hours = ['09:00', '22:30'], today }){
-  const E = [], add = (sev, kind, key, x) => E.push({ sev, kind, key, amount: 0, who: '', no: '', ...x }), seen = new Set(), live = bills.filter(b => !b.cancelled);
+  const E = [], add = (sev, kind, key, x) => E.push({ sev, kind, key, amount: 0, who: '', no: '', ...x }), seen = new Set();
   logs = logs.filter(l => { if (!l.nid) return true; if (seen.has(l.nid)) return false; seen.add(l.nid); return true; }); // sent twice after a lost answer
   const refs = {}, sibi = {};
   bills.forEach(b => {
     const x = { day: b.day, t: Date.parse(b.madeAt), who: b.byName, no: b.no, amount: b.total }, off = b.gross ? b.off / b.gross * 100 : 0, k = b.back;
+    if (b.dup) return add('red', 'number', 'dup_' + b.no, { ...x, amount: r2(b.dup.bill.total - (b.dup.bill.back ? b.dup.bill.back.total : 0)), text: b.dup.reason === 'back' ? `${b.no} is not counted: it is an exchange on ${b.dup.of}, which is not counted either` : `${b.no} is not counted: SiBi bill ${b.dup.sibi} was already on ${b.dup.of}. If this was another sale, make the bill again with the right number` });
     if (b.cancelled) return add('orange', 'bill', 'cancel_' + b.no, { ...x, text: `${b.no} was cancelled by ${b.cancelled.byName}: ${b.cancelled.reason}` });
     if (Math.max(off, b.maxOff || 0) > LIMIT) add('orange', 'discount', 'disc_' + b.no, { ...x, amount: b.off, text: `Discount of ${Math.round(Math.max(off, b.maxOff || 0))}% with the owner’s yes` });
     else if (b.off) add('green', 'discount', 'disc_' + b.no, { ...x, amount: b.off, text: `Discount of ${r2(off)}%` });
@@ -35,7 +36,8 @@ function events({ bills, logs, days, cash, series = {}, hours = ['09:00', '22:30
   const by = {}; bills.forEach(b => (by[b.series] = by[b.series] || []).push(b.seq)); Object.entries(by).forEach(([s, L]) => { const g = gaps(L, series[s]); if (g.length) add('red', 'number', `gap_${s}_${g[0]}_${g.length}`, { day: today, t: Date.parse(today), text: `Bill ${g.length === 1 ? 'number is' : 'numbers are'} missing: ${g.slice(0, 10).map(n => s + '-' + n).join(', ')}${g.length > 10 ? ' and more' : ''}` }); });
   const again = {};
   logs.forEach(l => { const x = { day: l.day, t: l.madeAt ? Date.parse(l.madeAt) : l.at, who: l.whoName ?? l.byName, no: l.no || '', amount: l.amount || 0, text: l.text }, key = 'log_' + (l.nid || l.id);
-    if (l.type === 'cleared') add('orange', 'bill', key, x);
+    if (l.type === 'practice') add('orange', 'bill', key, x);
+    else if (l.type === 'cleared') add('orange', 'bill', key, x);
     else if (l.type === 'reprint'){ again[l.no] = (again[l.no] || 0) + 1; add(again[l.no] > 1 ? 'orange' : 'green', 'bill', key, x); }
     else if (l.type === 'badlogin') add(l.locked ? 'red' : 'orange', 'access', key, x);
     else if (l.type === 'login') add('green', 'access', key, x);
@@ -68,32 +70,43 @@ function events({ bills, logs, days, cash, series = {}, hours = ['09:00', '22:30
 /* One line for each person who made bills. */
 function people({ bills, logs }){
   const M = {}, p = (id, name) => M[id] = M[id] || { id, name, bills: 0, gross: 0, off: 0, offPct: 0, near: 0, cancelled: 0, cleared: 0, removed: 0, returns: 0, payFix: 0, reprints: 0 }, seen = new Set();
-  bills.forEach(b => { const x = p(b.by, b.byName); if (b.cancelled) return x.cancelled++; x.bills++; x.gross = r2(x.gross + b.gross); x.off = r2(x.off + b.off); const o = Math.max(b.gross ? b.off / b.gross * 100 : 0, b.maxOff || 0); if (o >= NEAR && o <= LIMIT) x.near++; if (b.back) x.returns++; if ((b.gone || []).length) x.removed++; if (b.payFix) p(b.payFix.by, b.payFix.byName).payFix++; });
+  bills.forEach(b => { if (b.dup) return; const x = p(b.by, b.byName); if (b.cancelled) return x.cancelled++; x.bills++; x.gross = r2(x.gross + b.gross); x.off = r2(x.off + b.off); const o = Math.max(b.gross ? b.off / b.gross * 100 : 0, b.maxOff || 0); if (o >= NEAR && o <= LIMIT) x.near++; if (b.back) x.returns++; if ((b.gone || []).length) x.removed++; if (b.payFix) p(b.payFix.by, b.payFix.byName).payFix++; });
   logs.forEach(l => { if (!['cleared', 'reprint'].includes(l.type) || (l.nid && seen.has(l.nid))) return; seen.add(l.nid); p(l.who || l.by, l.whoName || l.byName)[l.type === 'cleared' ? 'cleared' : 'reprints']++; });
   return Object.values(M).map(x => ({ ...x, offPct: x.gross ? r2(x.off / x.gross * 100) : 0 })).sort((a, b) => b.bills - a.bills);
 }
 
 /* ---------- comparing a day with SiBi ---------- */
 const METRICS = [['bills', 'Bills'], ['pairs', 'Pairs sold'], ['gross', 'Sale before discount', 1], ['off', 'Discount', 1], ['net', 'Net sale', 1], ['cash', 'Cash', 1], ['upi', 'UPI', 1], ['card', 'Card', 1], ['due', 'Udhaar', 1], ['back', 'Came back', 1]];
-function dayOf(bills){ const L = bills.filter(b => !b.cancelled && !b.noSibi), s = f => r2(L.reduce((t, b) => t + f(b), 0));
+function dayOf(bills){ const L = bills.filter(b => !b.cancelled && !b.dup && !b.noSibi), s = f => r2(L.reduce((t, b) => t + f(b), 0));
   return { bills: L.length, pairs: s(b => b.pairs), gross: s(b => b.gross), off: s(b => b.off), net: s(b => b.total - (b.back ? b.back.total : 0)), cash: s(b => b.pay.cash - b.give.cash), upi: s(b => b.pay.upi - b.give.upi), card: s(b => b.pay.card), due: s(b => b.pay.due - b.give.due), back: s(b => b.back ? b.back.total : 0) }; }
 const tail = no => { const m = String(no).match(/(\d+)\D*$/); return m ? +m[1] : null; };
 /* Two columns copied from Excel: bill number and amount. An item-wise list repeats the number, so its amounts are added up. */
 function readList(text){
   const M = new Map(); String(text || '').split(/\r?\n/).forEach(row => { const c = row.split(row.includes('\t') ? '\t' : /\s+/).map(x => x.trim()).filter(Boolean); if (c.length < 2 || !/\d/.test(c[0])) return; const a = c[c.length - 1].replace(/[₹,\s]/g, ''); if (!/^-?\d+(\.\d+)?$/.test(a)) return; const k = C.key(c[0]), x = M.get(k) || { no: c[0], amount: 0 }; x.amount = r2(x.amount + +a); M.set(k, x); }); return [...M.values()];
 }
-function compare(bills, sibi){
-  const app = dayOf(bills), figs = (sibi && sibi.figs) || {}, list = (sibi && sibi.list) || [], L = bills.filter(b => !b.cancelled && !b.noSibi), rows = METRICS.map(([k, name, rs]) => { const s = figs[k]; return { k, name, rs: !!rs, app: app[k], sibi: s === undefined || s === '' ? null : num(s), diff: s === undefined || s === '' ? null : r2(app[k] - num(s)) }; }), out = [];
-  const worth = b => r2(b.total - (b.back ? b.back.total : 0)), left = L.filter(b => b.sibi), rest = [];
+/* Statuses, strictest last. Nothing is rounded: one paisa is a difference.
+   pending: nothing typed yet. different: something does not fit. partial: what was checked fits, but figures are missing.
+   totals: every total fits, bills not checked one by one. full: every total and every single bill fits, and the day is closed. */
+const MUST = ['bills', 'net', 'off', 'cash', 'upi', 'card'];
+function compare(bills, sibi, { others = [], closed = true } = {}){
+  const app = dayOf(bills), figs = (sibi && sibi.figs) || {}, list = (sibi && sibi.list) || [], L = bills.filter(b => !b.cancelled && !b.dup && !b.noSibi), rows = METRICS.map(([k, name, rs]) => { const s = figs[k]; return { k, name, rs: !!rs, app: app[k], sibi: s === undefined || s === '' ? null : num(s), diff: s === undefined || s === '' ? null : r2(app[k] - num(s)) }; }), out = [];
+  const worth = b => r2(b.total - (b.back ? b.back.total : 0)), left = L.filter(b => b.sibi), rest = [], bare = no => /^\d+$/.test(C.key(no)); let loose = 0;
+  // the same SiBi number on two bills, also on another day
+  const by = {}; [...others.filter(b => !b.cancelled && !b.dup && !b.noSibi && b.sibi && !bills.some(x => x.no === b.no)), ...left].forEach(b => (by[C.key(b.sibi)] = by[C.key(b.sibi)] || []).push(b));
+  L.filter(b => b.sibi).forEach(b => { const o = by[C.key(b.sibi)].find(x => x.no !== b.no); if (o) out.push({ no: b.sibi, app: b.no, a: worth(b), s: null, text: `The same SiBi number is also on ${o.no}` }); });
+  bills.filter(b => b.dup && !b.cancelled).forEach(b => out.push({ no: b.dup.sibi, app: b.no, a: worth(b.dup.bill), s: null, text: `Not counted: ${b.dup.reason === 'back' ? 'exchange on ' + b.dup.of + ', which is not counted' : 'the number was already on ' + b.dup.of}` }));
   if (list.length){ list.forEach(s => { const i = left.findIndex(b => C.key(b.sibi) === C.key(s.no)); if (i < 0) rest.push(s); else pair(s, left.splice(i, 1)[0]); });
-    rest.forEach(s => { const t = tail(s.no), m = left.filter(b => tail(b.sibi) === t); if (t !== null && m.length === 1) pair(s, left.splice(left.indexOf(m[0]), 1)[0]); else out.push({ no: s.no, app: '', a: null, s: s.amount, text: 'In SiBi, not in the app' }); });
+    // Typed without SiBi's letters: 101 may stand for SB-101, but SB-101 never for CA-101, and only when no other bill could be meant.
+    const T = (x, y) => (bare(x) || bare(y)) && tail(x) !== null && tail(x) === tail(y), fits = rest.map(s => left.filter(b => T(s.no, b.sibi)));
+    rest.forEach((s, i) => { const m = fits[i]; if (m.length === 1 && fits.filter(f => f.includes(m[0])).length === 1){ loose++; pair(s, left.splice(left.indexOf(m[0]), 1)[0]); } else out.push({ no: s.no, app: '', a: null, s: s.amount, text: m.length ? 'More than one bill could be meant. Type the full SiBi number' : 'In SiBi, not in the app' }); });
     left.forEach(b => out.push({ no: b.sibi, app: b.no, a: worth(b), s: null, text: 'In the app, not in SiBi’s list' })); }
-  else { const T = left.map(b => tail(b.sibi)).filter(n => n !== null), g = T.length > 1 && Math.max(...T) - Math.min(...T) < 300 ? gaps(T) : []; g.forEach(n => out.push({ no: String(n), app: '', a: null, s: null, text: 'SiBi number skipped: not entered in the app, or cancelled in SiBi' })); }
+  else { const G = {}; left.forEach(b => { const t = tail(b.sibi), g = C.key(b.sibi).replace(/\d+$/, ''); if (t !== null) (G[g] = G[g] || []).push(t); }); Object.values(G).forEach(T => { if (T.length > 1 && Math.max(...T) - Math.min(...T) < 300) gaps(T).forEach(n => out.push({ no: String(n), app: '', a: null, s: null, text: 'SiBi number skipped: not entered in the app, or cancelled in SiBi' })); }); }
   L.filter(b => !b.sibi).forEach(b => out.push({ no: '', app: b.no, a: worth(b), s: null, text: 'No SiBi number was typed' }));
-  function pair(s, b){ if (Math.abs(worth(b) - s.amount) >= .5) out.push({ no: s.no, app: b.no, a: worth(b), s: s.amount, text: 'The amounts are different' }); }
-  const typed = rows.some(r => r.k === 'net' && r.sibi !== null) || list.length > 0, bad = rows.some(r => r.diff) || out.length > 0;
-  return { rows, out, extra: bills.filter(b => !b.cancelled && b.noSibi).length, status: !typed ? 'pending' : bad ? 'different' : 'matched' };
+  function pair(s, b){ if (r2(worth(b) - s.amount) !== 0) out.push({ no: s.no, app: b.no, a: worth(b), s: s.amount, text: `The amounts are different by ${money(Math.abs(r2(worth(b) - s.amount)))}` }); }
+  const extra = bills.filter(b => !b.cancelled && !b.dup && b.noSibi).length, typed = rows.filter(r => r.sibi !== null), done = [...typed.filter(r => !r.diff).map(r => r.name), ...(list.length ? ['Bill by bill'] : [])], noFig = rows.filter(r => r.sibi === null && (MUST.includes(r.k) || (['due', 'back'].includes(r.k) && r.app))).map(r => r.name);
+  const missing = [...noFig, ...(list.length ? [] : ['Bill by bill']), ...(closed ? [] : ['Day closing']), ...(extra ? ['Old practice bills to cancel'] : [])];
+  return { rows, out, extra, loose, done, missing, status: !typed.length && !list.length ? 'pending' : rows.some(r => r.diff) || out.length ? 'different' : !missing.length ? 'full' : !noFig.length && !extra ? 'totals' : 'partial' };
 }
-const api = { KINDS, METRICS, NEAR, BIG_GAP, goneOf, gaps, events, people, dayOf, readList, compare, tail };
+const api = { KINDS, METRICS, MUST, NEAR, BIG_GAP, goneOf, gaps, events, people, dayOf, readList, compare, tail };
 if (typeof module !== 'undefined') module.exports = api; else root.Watch = api;
 })(this);

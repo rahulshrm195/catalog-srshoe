@@ -8,7 +8,7 @@ function dayConnect(){
 }
 const dayTiles = t => { const low = lowBags().length; return `
   ${drawer && me.role !== 'accountant' ? t('cash', 'Cash and day closing', dayOpen() ? (lateDay() ? nice(drawer.openDay) + ' is not closed yet' : 'Expenses, advances, close the day') : 'The day is not open', can.owner() ? 0 : cashAsks.filter(x => x.status === 'yes').length) : ''}
-  ${drawer && can.books() ? t('days', 'Day reports', 'Sales, cash and differences by day') : ''}${t('customers', 'Udhaar', 'Who owes, take a payment')}
+  ${drawer && can.books() ? t('days', 'Day reports', 'Sales, cash and differences by day') : ''}${Bill.mayBill(me) || can.books() ? t('customers', 'Udhaar', 'Who owes, take a payment') : ''}
   ${can.owner() ? t('damaged', 'Damaged pairs', 'Decide what to do with them') : ''}${me.role !== 'accountant' ? t('bags', 'Carry bags', low ? 'Running low: order more' : 'Stock, torn and extra bags', (can.buy() && low) || 0) : ''}`; };
 
 /* ---------- before billing: is the day open? ---------- */
@@ -88,7 +88,7 @@ function cashButtons(){
 async function dayData(D){
   const rows = q => q.get({ source: 'server' }).then(s => s.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })));
   const [d, bills, undone, entries, same] = await Promise.all([col('days').doc(D).get({ source: 'server' }), rows(col('bills').where('cd', '==', D)), rows(col('bills').where('cancelled.cd', '==', D)), rows(col('cash').where('cd', '==', D)), rows(col('bills').where('day', '==', D))]), day = d.exists ? d.data() : null;
-  return { day, bills, undone, entries, late: same.filter(b => !b.cd && !b.cancelled), sum: Day.daySums({ bills, undone, entries, open: day ? day.open.count : 0 }) };
+  return { day, bills, undone, entries, late: same.filter(b => !b.cd && Bill.counts(b)), sum: Day.daySums({ bills, undone, entries, open: day ? day.open.count : 0 }) };
 }
 const gapText = n => n ? `${C.money(Math.abs(n))} ${n < 0 ? 'short' : 'extra'}` : 'Matches';
 VIEWS.close = async () => {

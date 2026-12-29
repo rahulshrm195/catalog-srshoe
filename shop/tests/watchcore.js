@@ -23,8 +23,28 @@ a.equal(run({cash:[{id:'1',type:'owner',status:'paid',amount:5000,day:'2027-01-0
 a.equal(new Set(run({bills:Array.from({length:20},()=>u({off:140}))}).map(e=>e.key)).size,run({bills:Array.from({length:20},(_,i)=>u({off:140}))}).length,'every event has its own key');
 // SiBi
 a.deepEqual(W.readList('Bill No\tAmount\nSB-101\t1,250.00\nSB-102\tX\t₹900\nSB-101\t250\n\nTotal\t2400'),[{no:'SB-101',amount:1500},{no:'SB-102',amount:900}]);a.deepEqual(W.readList('12 500\n13 600'),[{no:'12',amount:500},{no:'13',amount:600}]);
-const D=[bill({sibi:'SB-101'}),bill({sibi:'102',total:900,gross:900,pay:{cash:900,upi:0,card:0,due:0}}),bill({noSibi:true}),bill({sibi:'SB-103',cancelled:{}})];let r=W.compare(D,null);a.equal(r.status,'pending');a.equal(r.extra,1);a.equal(r.rows[0].app,2);
-r=W.compare(D,{figs:{bills:'2',net:'1900',cash:'1,900'.replace(',','')},list:[{no:'SB-101',amount:1000},{no:'SB-102',amount:900}]});a.equal(r.status,'matched');a.equal(r.out.length,0);
-r=W.compare(D,{figs:{net:'1950'},list:[{no:'SB-101',amount:1050},{no:'SB-104',amount:70}]});a.equal(r.status,'different');a.deepEqual(r.out.map(o=>o.text),['The amounts are different','In SiBi, not in the app','In the app, not in SiBi’s list']);a.equal(r.rows.find(x=>x.k==='net').diff,-50);
-r=W.compare([bill({sibi:'10'}),bill({sibi:'12'})],{figs:{net:'2000'}});a.equal(r.status,'different');a.equal(r.out[0].no,'11');a.equal(W.compare([bill()],{figs:{net:'1000'}}).out[0].text,'No SiBi number was typed');
+const B2={sibi:'SB-102',total:900,gross:900,pay:{cash:900,upi:0,card:0,due:0}},D=[bill({sibi:'SB-101'}),bill(B2),bill({noSibi:true}),bill({sibi:'SB-103',cancelled:{}})],full={bills:'2',net:'1900',off:'0',cash:'1900',upi:'0',card:'0'},BL=[{no:'SB-101',amount:1000},{no:'SB-102',amount:900}],E=D.slice(0,2);
+let r=W.compare(D,null);a.equal(r.status,'pending');a.equal(r.extra,1);a.equal(r.rows[0].app,2);
+// each status needs exactly what it says
+a.equal(W.compare(E,{figs:{net:'1900'}}).status,'partial','net alone is not enough');a.equal(W.compare(E,{figs:{net:'1900'}}).missing.length,6);
+a.equal(W.compare(E,{figs:full}).status,'totals');a.equal(W.compare(E,{figs:full,list:BL},{closed:false}).status,'totals');r=W.compare(E,{figs:full,list:BL});a.equal(r.status,'full');a.deepEqual([r.missing,r.out,r.loose],[[],[],0]);
+for(const k of W.MUST){const f={...full};delete f[k];a.equal(W.compare(E,{figs:f,list:BL}).status,'partial',k+' missing');a.equal(W.compare(E,{figs:{...full,[k]:String(+full[k]+.01)},list:BL}).status,'different',k+' one paisa')}
+a.equal(W.compare(E,{list:BL}).status,'partial');a.equal(W.compare(D,{figs:full,list:BL}).status,'partial','old practice bills are still in the cash');
+const due=[bill({sibi:'SB-1',pay:{cash:400,upi:0,card:0,due:600}})],df={bills:'1',net:'1000',off:'0',cash:'400',upi:'0',card:'0'};a.equal(W.compare(due,{figs:df,list:[{no:'SB-1',amount:1000}]}).status,'partial','udhaar not checked');a.equal(W.compare(due,{figs:{...df,due:'600'},list:[{no:'SB-1',amount:1000}]}).status,'full');
+// 49 paise
+r=W.compare([bill({sibi:'SB-101',total:999.51})],{figs:{},list:[{no:'SB-101',amount:1000}]});a.equal(r.status,'different');a.match(r.out[0].text,/0\.49/);
+// letters
+const lt=(app,sibi)=>W.compare([bill({sibi:app})],{list:[{no:sibi,amount:1000}]});a.equal(lt('CA-101','SB-101').status,'different');a.equal(lt('CA-101','SB-101').out.length,2);a.equal(lt('101','SB-101').loose,1);a.equal(lt('101','SB-101').out.length,0);a.equal(lt('sb 101','SB-101').loose,0);
+r=W.compare([bill({sibi:'101'})],{list:[{no:'SB-101',amount:1000},{no:'CA-101',amount:1000}]});a.equal(r.status,'different');a.match(r.out[0].text,/More than one/);
+// the same number twice, on one day and on two days
+r=W.compare([bill({sibi:'SB-101'}),bill({sibi:'sb101'})],{figs:{net:'2000'}});a.equal(r.status,'different');a.equal(r.out.filter(o=>/same SiBi number/.test(o.text)).length,2);
+r=W.compare(E,{figs:full,list:BL},{others:[...E,bill({sibi:'SB-102',day:'2027-01-04'})]});a.equal(r.status,'different');
+// not counted: listed, never in a figure
+const B=require('../billcore.js'),du=B.uncounted({...bill({sibi:'SB-101',sibiKey:'sb101'}),pairs:1},'TR-1','sibi');a.equal(du.total,0);a.equal(du.dup.bill.total,1000);a.ok(!B.counts(du));r=W.compare([...E,du],{figs:full,list:BL});a.equal(r.rows.find(x=>x.k==='net').app,1900);a.equal(r.status,'different');a.match(r.out[0].text,/Not counted/);
+let ev=run({bills:[du]});a.equal(ev.length,1);a.equal(ev[0].sev,'red');a.match(ev[0].text,/already on TR-1/);a.equal(require('../daycore.js').daySums({bills:[du],undone:[],entries:[],open:0}).cash,0);
+a.equal(run({logs:[{id:'q',nid:'q',type:'practice',text:'t',by:'an',byName:'A',day:'2027-01-05',madeAt:'2027-01-05T09:00:00Z',amount:5}]})[0].sev,'orange');
+r=W.compare(D,{figs:{net:'1950'},list:[{no:'SB-101',amount:1050},{no:'SB-104',amount:70}]});a.equal(r.status,'different');a.deepEqual(r.out.map(o=>o.text.slice(0,25)),['The amounts are different','In SiBi, not in the app','In the app, not in SiBi’s'].map(t=>t.slice(0,25)));a.equal(r.rows.find(x=>x.k==='net').diff,-50);
+r=W.compare([bill({sibi:'10'}),bill({sibi:'12'})],{figs:{net:'2000'}});a.equal(r.status,'different');a.equal(r.out[0].no,'11');a.equal(W.compare([bill({sibi:'SB-10'}),bill({sibi:'CA-12'})],{figs:{net:'2000'}}).out.length,0,'two different series have no gap');a.equal(W.compare([bill()],{figs:{net:'1000'}}).out[0].text,'No SiBi number was typed');
+// who may bill
+for(const[p,w]of[[{role:'owner',bills:false},1],[{role:'manager'},1],[{role:'counter'},1],[{role:'counter',bills:false},0],[{role:'purchase'},0],[{role:'purchase',bills:true},1],[{role:'accountant',bills:true},0],[{role:'stock',bills:true},0],[null,0]])a.equal(B.mayBill(p),!!w,JSON.stringify(p));
 console.log('security list and SiBi comparison ok');
