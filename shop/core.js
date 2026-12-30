@@ -188,6 +188,31 @@ function changes(o, n){
 /* Text search over many items: the words are prepared once, not on every key press. */
 const searchIndex = (list, text) => list.map(x => ({ x, k: key(text(x)) }));
 function search(index, words, limit){ const out = []; for (const e of index) if (words.every(w => e.k.includes(w))){ out.push(e.x); if (out.length >= limit) break; } return out; }
-const api = { whole, hash, changes, searchIndex, search, r2, num, okNum, ident, itemKey, billKey, goodsRev, billRev, money, SIZE_LISTS, SIZE_FOR, SIZE_SETS, GENDERS, TYPES, LISTS, CATEGORIES, key, match, tidy, qtyOf, unitCost, calc, colourKey, problems, warnings, shortName, code128, barcodeSvg, addToBatches };
+/* Goods received checks, taken over from the shop's old GRN app: two counts on opening, the bill, six quality checks. */
+const QC = [['defects', 'No defects or stains', 'Cracks, loose sole, bad stitching, stains'], ['label', 'Shoe matches the box label', 'Article and colour on the shoe and on the box'], ['solesize', 'Size on the sole = size on the box', ''], ['actsize', 'Real size is right', 'The shoe really is the size it says'], ['threads', 'No loose threads', 'Cut or burn them'], ['insole', 'Inner sole in both shoes', '']];
+const boxed = d => (d.articles || []).filter(a => a.type !== 'Carry bags');
+const boxedPairs = d => boxed(d).reduce((t, a) => t + (a.rows || []).reduce((x, w) => x + qtyOf(w), 0), 0);
+function grnProblems(d){
+  if (!boxed(d).length) return [];
+  const g = d.grn || {}, out = [], n1 = num(g.c1), n2 = num(g.c2), has = boxedPairs(d), t = v => String(v || '').trim();
+  if (!whole(g.c1) || !whole(g.c2) || !n1 || !n2) out.push('Count the pairs twice when opening the boxes, and type both counts');
+  else if (n1 !== n2) out.push(`The two counts are different (${n1} and ${n2}). Count again`);
+  else if (has && has !== n1) out.push(`You counted ${n1} pairs when opening, but ${has} are typed under Articles`);
+  if (!g.bill) out.push('Bill check: pick “Bill is right” or “Something is wrong”'); else if (g.bill === 'issue' && !t(g.issues)) out.push('Bill check: write what is wrong on the bill');
+  if (boxed(d).some(a => a.type === 'Footwear')){
+    const q = g.qc || {}, left = QC.filter(([k]) => !(q[k] && q[k].r)).length; if (left) out.push(`Quality checks: ${left} of ${QC.length} not marked yet`);
+    QC.forEach(([k, name]) => { if (q[k] && q[k].r === 'fail' && !t(q[k].note)) out.push(`“${name}”: write what is wrong and on which shoes`); });
+  }
+  return out;
+}
+/* What was found wrong, one line each. */
+const grnIssues = g => !g ? [] : [...(g.bill === 'issue' ? String(g.issues || '').split('\n').map(x => x.trim()).filter(Boolean).map(x => 'Bill: ' + x) : []), ...QC.filter(([k]) => g.qc && g.qc[k] && g.qc[k].r === 'fail').map(([k, name]) => name + ': problem, ' + String(g.qc[k].note || '').trim())];
+const grnKeep = d => { const g = d.grn || {}, q = {}; if (!boxed(d).length) return null; QC.forEach(([k]) => { const x = (g.qc || {})[k]; if (x && x.r) q[k] = { r: x.r, note: x.r === 'fail' ? String(x.note || '').trim() : '' }; }); return { counted: num(g.c1), bill: g.bill || '', issues: g.bill === 'issue' ? String(g.issues || '').trim() : '', qc: q, remarks: String(g.remarks || '').trim() }; };
+/* The message for WhatsApp. Never holds a purchase price. */
+function grnText(p, nice){
+  const g = p.grn, L = grnIssues(g), n = Object.keys((g && g.qc) || {}).length, ok = QC.filter(([k]) => g && g.qc && g.qc[k] && g.qc[k].r === 'pass').length;
+  return [`*SR Shoes, goods received ${p.no}*`, `${p.supplierName}, bill ${p.billNo} of ${nice(p.billDate)}`, `Received ${nice(p.recDate)}`, '', `On the bill ${p.paperPairs}, came ${p.pairs}${p.pairs === p.paperPairs ? '' : ' (DIFFERENT)'}`, n ? `Quality checks: ${ok} of ${n} fine` : '', '', ...(L.length ? ['*Problems*', ...L.map((x, i) => `${i + 1}. ${x}`)] : ['No problems found']), g && g.remarks ? 'Note: ' + g.remarks : '', p.byName ? 'Entered by ' + p.byName + (p.countedByName ? ', counted by ' + p.countedByName : '') : ''].filter((x, i, a) => x || (i && a[i - 1])).join('\n').trim();
+}
+const api = { QC, boxed, boxedPairs, grnProblems, grnIssues, grnKeep, grnText, whole, hash, changes, searchIndex, search, r2, num, okNum, ident, itemKey, billKey, goodsRev, billRev, money, SIZE_LISTS, SIZE_FOR, SIZE_SETS, GENDERS, TYPES, LISTS, CATEGORIES, key, match, tidy, qtyOf, unitCost, calc, colourKey, problems, warnings, shortName, code128, barcodeSvg, addToBatches };
 if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(this);

@@ -68,7 +68,14 @@
     }
     match /erp_suppliers/{id} {
       allow read: if erpBuyer() || erpBooks();
-      allow create, update: if erpOwner();
+      allow update: if erpOwner();
+      // Purchase staff may add a new supplier, always with a line in the owner's list. Bank details and old balance stay with the owner.
+      function byStaff(id) {
+        let n = request.resource.data; let l = /databases/$(database)/documents/erp_log/$('s_' + id);
+        return erpBuyer() && n.keys().hasOnly(['name', 'mobile', 'gstin', 'bank', 'by', 'byName', 'at']) && n.name is string && n.name.size() > 0 && n.name.size() <= 100
+          && n.bank == '' && n.by == erpMe().staffId && n.at == request.time && existsAfter(l) && !exists(l);
+      }
+      allow create: if erpOwner() || byStaff(id);
     }
     match /erp_drafts/{id} {
       allow read, delete: if erpBuyer();
