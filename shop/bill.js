@@ -226,7 +226,7 @@ function hits(){
 }
 /* The old sticker carries SiBi's own code: N9096X2 is shoe N9096 in size 2. The price comes from the catalog list. */
 function oldSticker(text){
-  const t = String(text).trim().toUpperCase(), code = Old.baseCode(t); if (code === t || !itemOf(code) || itemOf(t)) return null; const size = Old.sizeOf('', t), p = Shelf.byCode.get(code);
+  const t = String(text).trim().toUpperCase(), code = Old.baseCode(t); if (code === t || !itemOf(code) || itemOf(t)) return null; const size = Old.stickerSize(t), p = Shelf.byCode.get(code);
   const known = Object.values((Shelf.map[code] || {}).batches || {}).some(b => b.old), s = known ? null : ((p && p.sizes) || []).find(s => typeof s === 'object' && String(s.label).toUpperCase() === size && s.price > 0);
   return { code, size, line: s ? { ...lineOf(itemOf(code)), bar: '', size: String(s.label), mrp: 0, rate: s.price, old: true } : null };
 }
@@ -237,9 +237,9 @@ function scanned(text){
   if (Shelf.bars.has(t)){ clear(); const code = Shelf.bars.get(t); if (code === 'BAG') return; return addBatch(code, t); }
   const code = t.toUpperCase(); if (itemOf(code) && code !== 'BAG'){ clear(); return pickSize(code); }
   const o = oldSticker(t); if (o){ clear(); if (B.back && B.back.mode === 'back') return backMark(B.back.lines.find(x => !x.bar && x.code === o.code && x.size === o.size), nameOf(itemOf(o.code)), o.size);
-    if (o.line) return addLine(o.line); beep(); toast(`Size ${o.size} of this shoe is not in the list. Look at the box and pick the size`, true); return pickSize(o.code); }
+    if (o.line) return addLine(o.line); beep(); toast(`${o.size ? `Size ${o.size} of this shoe is not in the list` : 'The size on this sticker is not clear'}. Look at the box and pick the size`, true); return pickSize(o.code); }
   if (/^\d{6,}$/.test(t)){ clear(); beep(); return toast('Barcode ' + t + ' is not known. Type the name or code', true); }
-  const first = $('#hits [data-pick]'); if (first && !$('#hits').classList.contains('hidden')) return first.click(); beep(); toast('Nothing found for “' + t + '”', true);
+  const first = $('#hits [data-pick]'); if (first && !$('#hits').classList.contains('hidden')) return first.click(); beep(); $('#scan').select(); toast('Nothing found for “' + t + '”', true); // the next scan replaces it
 }
 function addLine(n){
   const l = B.lines.find(x => !n.unknown && (n.bar ? x.bar === n.bar : !x.bar && x.code === n.code && x.size === n.size && x.rate === n.rate)); if (l){ l.qty++; picked = B.lines.indexOf(l); } else { B.lines.push({ id: rid(), qty: 1, disc: '', discType: '%', ...n }); picked = B.lines.length - 1; }
