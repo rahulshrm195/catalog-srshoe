@@ -52,7 +52,7 @@ function drawBack(){
 
 /* ---------- credit notes and udhaar in a bill ---------- */
 const custs = {};
-async function loadCust(m){ if (!/^[6-9]\d{9}$/.test(m) || offNow() || !B) return; try { const s = await col('customers').doc(m).get(); custs[m] = s.exists ? s.data() : { bal: 0, limit: 0, name: '' }; if (view === 'billing' && B && B.mobile === m){ if (!B.name && custs[m].name){ B.name = custs[m].name; if ($('#cname')) $('#cname').value = B.name; } billSide(); } } catch (e){ console.warn('customer', e.message); } }
+async function loadCust(m){ if (!/^[6-9]\d{9}$/.test(m) || offNow() || !B) return; try { const s = await col('customers').doc(m).get(); custs[m] = s.exists ? s.data() : { bal: 0, limit: 0, name: '' }; if (view === 'billing' && B && B.mobile === m){ if (!B.name && custs[m].name){ B.name = custs[m].name; if ($('#cname')) $('#cname').value = B.name; } billSide(); loadHist(m); } } catch (e){ console.warn('customer', e.message); } }
 const noteProblem = s => { if (!s.exists) return 'No credit note with this number'; const n = s.data(); return n.void ? 'This credit note was cancelled' : n.usedIn ? `This credit note was already used in ${n.usedIn}` : n.until < today() ? `This credit note ended on ${nice(n.until)}` : ''; };
 async function useNote(no){
   if (offNow()) return toast('No internet. Credit notes have to wait', true); if (B.note) return toast('One credit note per bill', true);

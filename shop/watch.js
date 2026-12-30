@@ -11,8 +11,18 @@ async function sendNotes(){
   catch (e){ if (!noNet(e)) console.warn('notes', e.code || e.message); } finally { noting = false; }
 }
 setInterval(sendNotes, 20000); addEventListener('online', sendNotes);
-function noteLogin(){ const k = today() + '_' + me.staffId, seen = store.get('seen', []); if (seen.includes(k)) return; store.set('seen', [...seen, k].slice(-40)); trace('login', `${me.name} logged in${me.offline ? ' without internet' : ''}, first time today on this computer`); }
-const badLogin = (u, locked) => { const p = store.get('people', []).find(x => x.u === u); trace('badlogin', `Wrong PIN or password for ${p ? p.name : 'an unknown user ID'}${locked ? '. Locked for 5 minutes' : ''}`, { who: '', whoName: p ? p.name : 'Unknown', locked: !!locked }); };
+/* Which computer or phone this is. The number is made once for each browser, so the same phone can be recognised later. */
+const pcId = () => { let i = store.get('pc'); if (!i){ i = rid() + rid(); store.set('pc', i); } return i; };
+function pcName(){ const a = navigator.userAgent, os = /iPhone/.test(a) ? 'iPhone' : /iPad/.test(a) ? 'iPad' : /Android/.test(a) ? 'Android phone' : /Windows/.test(a) ? 'Windows' : /Mac OS/.test(a) ? 'Mac' : /CrOS/.test(a) ? 'Chromebook' : 'Computer', br = /Edg/.test(a) ? 'Edge' : /SamsungBrowser/.test(a) ? 'Samsung' : /Firefox|FxiOS/.test(a) ? 'Firefox' : /Chrome|CriOS/.test(a) ? 'Chrome' : /Safari/.test(a) ? 'Safari' : 'browser'; return (store.get('device') ? 'Shop PC, ' : '') + os + ', ' + br; }
+/* Every login with a typed password or PIN. Staff who lock and come back within 30 minutes on the same computer count once; the owner's login counts every time.
+   A phone that stays logged in is noted once a day. */
+function noteLogin(){
+  const typed = !!loginScreen.typed, k = today() + '_' + me.staffId, seen = store.get('seen', []), who = store.get('pcwho', null) || seen.map(x => x.slice(11)), at = store.get('lastin', {}), own = can.owner(), first = !seen.includes(k), fresh = !who.includes(me.staffId); loginScreen.typed = false;
+  if (!first && !(typed && (own || Date.now() - (at[me.staffId] || 0) > 18e5))) return;
+  store.set('seen', [...seen.filter(x => x !== k), k].slice(-40)); store.set('pcwho', [...new Set([...who, me.staffId])]); store.set('lastin', { ...at, [me.staffId]: Date.now() }); const where = pcName();
+  trace('login', `${me.name} ${typed ? 'logged in' : 'was still logged in'} on ${where}${me.offline ? ', without internet' : ''}${fresh ? ', for the first time there' : ''}`, { pc: pcId(), where, shop: !!store.get('device'), typed, fresh, owner: own });
+}
+const badLogin = (u, locked) => { const p = store.get('people', []).find(x => x.u === u); trace('badlogin', `Wrong PIN or password for ${p ? p.name : 'an unknown user ID'}${locked ? '. Locked for 5 minutes' : ''}`, { who: p ? p.staffId : '', whoName: p ? p.name : 'Unknown', locked: !!locked, pc: pcId(), where: pcName(), shop: !!store.get('device') }); };
 
 /* ---------- Security and exceptions ---------- */
 const ms = t => t && t.toMillis ? t.toMillis() : 0, rows = s => s.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
@@ -45,10 +55,34 @@ VIEWS.watch = async arg => {
   $$('[data-w]').forEach(i => { i.value = WF[i.dataset.w]; i.oninput = () => { WF[i.dataset.w] = i.value.trim(); draw(); }; }); const dates = () => $('#wa').value && $('#wb').value && go('watch', $('#wa').value + '_' + $('#wb').value); $('#wa').onchange = dates; $('#wb').onchange = dates; draw();
 };
 /* Number on the home tile: what is red or orange since yesterday and not reviewed. Looked up at most every five minutes. */
-const badge = { t: 0, n: 0 };
+const badge = { t: 0, n: 0, mine: '' };
 async function watchBadge(){
   if (!can.owner() || offNow() || Date.now() - badge.t < 3e5) return; badge.t = Date.now(); const X = await watchData(Bill.addDays(today(), -1), today()).catch(e => console.warn('watch', e.message)); if (!X || !me) return;
-  badge.n = X.E.filter(e => e.sev !== 'green' && !X.seen[e.key]).length; const b = $('[data-go=watch] b'); if (view === 'home' && b) b.innerHTML = `Security and exceptions${badge.n ? `<span class="badge">${badge.n}</span>` : ''}`;
+  badge.n = X.E.filter(e => e.sev !== 'green' && !X.seen[e.key]).length;
+  const mine = X.E.filter(e => e.own && !X.seen[e.key] && (store.get('device') || !e.key.includes(pcId()))); badge.mine = mine.length ? `<div class="box ${mine.some(e => e.sev === 'red') ? 'b' : ''}"><b>Your own login was used:</b><ul>${mine.slice(0, 4).map(e => `<li>${esc(e.text)}</li>`).join('')}</ul>Was every one of these you? <button class="link" data-go="logins">See all logins</button></div>` : ''; if (view === 'home' && $('#mine')) $('#mine').innerHTML = badge.mine;
+  const b = $('[data-go=watch] b'); if (view === 'home' && b) b.innerHTML = `Security and exceptions${badge.n ? `<span class="badge">${badge.n}</span>` : ''}`;
+}
+
+/* ---------- who logged in, when, on which computer ---------- */
+VIEWS.logins = async arg => {
+  if (!can.owner()) return go('home'); const [from, to] = arg ? arg.split('_') : [Bill.addDays(today(), -6), today()]; if (from > to) return go('logins', to + '_' + from);
+  const s = await col('log').where('at', '>=', new Date(from + 'T00:00:00+05:30')).get(); if (view !== 'logins') return;
+  const L = rows(s).filter(l => ['login', 'badlogin'].includes(l.type) && l.day >= from && l.day <= to).map(l => ({ ...l, t: l.madeAt ? Date.parse(l.madeAt) : ms(l.at) })).sort((a, b) => b.t - a.t), here = pcId(), G = {}, time = t => new Date(t).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+  L.filter(l => l.pc && l.type === 'login').forEach(l => { const g = G[l.pc] = G[l.pc] || { where: l.where, last: l.t, n: 0, who: new Set(), own: false }; g.n++; g.who.add(l.whoName); g.own = g.own || l.owner; }); const names = [...new Set(L.map(l => l.whoName || l.byName))].sort(); let who = '';
+  app.innerHTML = `<div class="row"><h1>Logins</h1><span style="flex:1"></span><input type="date" id="la" value="${from}" max="${today()}" style="width:160px" aria-label="From"><input type="date" id="lb" value="${to}" max="${today()}" style="width:160px" aria-label="To"></div>
+    <div class="card"><h2>Do you think someone knows your password?</h2><p>Change it here. Your login then stops on every other phone and computer within an hour. Never let Chrome save it on the shop PC.</p><button class="main" id="np">Change my password</button></div>
+    <div class="card scroll"><h2>Computers and phones used</h2>${Object.keys(G).length ? `<table><tr><th>Computer or phone</th><th>Who</th><th class="right">Logins</th><th>Last time</th></tr>${Object.entries(G).map(([k, g]) => `<tr><td>${esc(g.where)}${k === here ? ' <span class="tag">This one</span>' : ''}</td><td>${[...g.who].map(esc).join(', ')}${g.own ? ' <span class="tag w">Owner login</span>' : ''}</td><td class="right">${g.n}</td><td>${time(g.last)}</td></tr>`).join('')}</table>` : '<p class="muted">Nothing recorded yet.</p>'}</div>
+    <div class="card scroll"><div class="row"><h2>Every login</h2><span style="flex:1"></span><select id="lw" style="width:200px" aria-label="Person"><option value="">Everyone</option>${names.map(x => `<option>${esc(x)}</option>`).join('')}</select></div><div id="ll"></div></div>`;
+  const draw = () => { const M = L.filter(l => !who || (l.whoName || l.byName) === who); $('#ll').innerHTML = M.length ? `<table><tr><th>When</th><th>Who</th><th>Computer or phone</th><th></th></tr>${M.slice(0, 300).map(l => `<tr><td>${time(l.t)}</td><td>${esc(l.whoName || l.byName)}</td><td>${esc(l.where || 'not recorded')}</td><td>${l.type === 'badlogin' ? `<span class="tag b">Wrong PIN${l.locked ? ', locked' : ''}</span>` : l.fresh ? '<span class="tag w">First time on this one</span>' : l.typed === false ? '<span class="muted small">Was still logged in</span>' : ''}</td></tr>`).join('')}</table>` : '<p class="muted">Nothing here.</p>'; }; draw();
+  $('#lw').onchange = e => { who = e.target.value; draw(); }; const dates = () => $('#la').value && $('#lb').value && go('logins', $('#la').value + '_' + $('#lb').value); $('#la').onchange = dates; $('#lb').onchange = dates; $('#np').onclick = newPassword;
+};
+async function newPassword(){
+  const f = { a: '', b: '', c: '' }, i = (k, t, ac) => `<label style="margin-top:10px">${t}<input type="password" data-k="${k}" autocomplete="${ac}" required></label>`;
+  const v = await ask(`<h2>Change my password</h2>${i('a', 'Password now', 'current-password')}${i('b', 'New password, at least 10 letters or numbers', 'new-password')}${i('c', 'New password again', 'new-password')}<div class="row" style="margin-top:14px"><button class="main" value="yes">Change</button><button value="" formnovalidate>Cancel</button></div>`, d => $$('[data-k]', d).forEach(x => x.oninput = () => f[x.dataset.k] = x.value)); if (!v) return;
+  if (f.b !== f.c) return toast('The two new passwords are different. Nothing was changed', true); if (f.b.length < 10 || f.b === f.a) return toast('Use a new password with at least 10 letters or numbers. Nothing was changed', true);
+  await busy(null, async () => { const u = auth.currentUser; await u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email, f.a)); await u.updatePassword(f.b);
+    const L = await Box.meta('locks') || {}; Object.keys(L).forEach(k => { if (L[k].me.uid === u.uid) delete L[k]; }); await Box.meta('locks', L); // the old password must not open this PC without internet
+    await col('log').add(log('staff', 'The owner’s password was changed on ' + pcName())); toast('Password changed. Use the new one from now on'); });
 }
 
 /* ---------- comparing with SiBi ---------- */

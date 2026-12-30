@@ -52,3 +52,4 @@ dialog{border:0;border-radius:14px;padding:20px;width:min(560px,94vw);box-shadow
 .qc{display:grid;grid-template-columns:minmax(200px,1.2fr) 120px 2fr;gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}#gi,#gq{display:block;margin:12px 0}#gi.hidden,#gq.hidden{display:none}@media(max-width:640px){.qc{grid-template-columns:1fr 110px}.qc input{grid-column:1/-1}}
 .a4{font:10.5pt/1.4 Arial,sans-serif;color:#000}.a4 h1{font-size:15pt}.a4 table{width:100%;border-collapse:collapse}.a4 th,.a4 td{border:1px solid #888;padding:1.2mm 2mm;text-align:left;color:#000}.a4 tr{break-inside:avoid}
 @media print{body{background:#fff}header,main,#toast,dialog{display:none!important}#print{display:block}}
+#cfound:empty{display:none}

@@ -1,5 +1,5 @@
 /* SR Shoes shop app: staff logins and purchase entry (billing is in bill.js). The database rules in firestore-shop.rules do the real protecting. */
-const VERSION = '0.10.0';
+const VERSION = '0.11.0';
 firebase.initializeApp({ apiKey: 'AIzaSyBtt5-5BfxTLUxjGWwS1kSGxY6d6heF0ng', authDomain: 'sr-shoes.firebaseapp.com', projectId: 'sr-shoes', messagingSenderId: '80079081348', appId: '1:80079081348:web:508c19766d6bdf5fbf57d1' });
 const LOCAL = location.hostname === 'localhost'; // tests only: a local copy of the database, never the real one
 const auth = firebase.auth(), db = firebase.firestore();
@@ -41,7 +41,7 @@ function loginScreen(err){
       ${err ? `<div class="box b">${esc(err)}</div>` : ''}
       ${!pick && known.length ? `<div class="people">${known.map((p, i) => `<button data-i="${i}">${esc(p.name)}</button>`).join('')}</div><button class="link" id="other">Someone else</button>` : `
       <form id="lf">${pick && !pick.other ? '' : '<label>User ID or email<input id="lu" autocomplete="username" autocapitalize="none" required></label>'}
-      <label style="margin-top:10px">PIN or password<input id="lp" type="password" class="pin" autocomplete="current-password" required></label>
+      <label style="margin-top:10px">PIN or password<input id="lp" type="password" class="pin" autocomplete="${store.get('device') ? 'new-password' : 'current-password'}" required></label>
       <div class="row" style="margin-top:14px"><button class="main">Log in</button>${known.length ? '<button type="button" id="back">Back</button>' : ''}</div></form>`}
       <p class="muted small">v${VERSION}</p></div>`;
     $$('[data-i]', app).forEach(b => b.onclick = () => { pick = known[b.dataset.i]; err = ''; draw(); });
@@ -56,7 +56,7 @@ function loginScreen(err){
         if (!u.includes('@')){ const s = await timeout(col('logins').doc(u).get(), 8000); if (!s.exists) throw { message: 'Wrong user ID or PIN', wrong: true }; email = s.data().email; }
         // A shop PC forgets the login when the browser closes; the owner's own phone stays logged in.
         await auth.setPersistence(firebase.auth.Auth.Persistence[u.includes('@') && !store.get('device') ? 'LOCAL' : 'SESSION']);
-        loginScreen.u = u; loginScreen.key = pc ? { u, email, p } : null; await auth.signInWithEmailAndPassword(email, p);
+        loginScreen.typed = true; loginScreen.u = u; loginScreen.key = pc ? { u, email, p } : null; await auth.signInWithEmailAndPassword(email, p);
         } catch (e){ if (pc && noNet(e)) return offlineLogin(u, p); if (e.wrong || /^auth\/(invalid|wrong|user|too-many)/.test(e.code || '')) badLogin(u, e.code === 'auth/too-many-requests'); throw e; }
       }); };
   };
@@ -103,7 +103,7 @@ const listen = (q, fn) => subs.push(q.onSnapshot(fn, e => console.warn('listen',
 async function start(){
   await billStart().catch(e => console.warn('billing', e.message));
   if (me.offline){ lists = JSON.parse(JSON.stringify(C.LISTS)); people = {}; (await Box.meta('people') || []).forEach(p => people[p.uid] = p); header(); noteLogin(); return go('home'); }
-  await connect(); noteLogin(); go('home');
+  await connect(); noteLogin(); go(await firstView());
 }
 async function connect(){
   const jobs = [col('users').get().then(s => { people = {}; s.forEach(d => people[d.id] = { uid: d.id, ...d.data() }); }), col('lists').get().then(s => { lists = JSON.parse(JSON.stringify(C.LISTS)); s.forEach(d => lists[d.id] = d.data().items); })];
@@ -133,8 +133,8 @@ const myCounts = () => counts.filter(c => c.sentBy !== me.staffId);
 function home(){
   const t = (v, name, text, n) => `<button class="tile" data-go="${v}"><b>${name}${n ? `<span class="badge">${n}</span>` : ''}</b><span>${text}</span></button>`;
   if (me.offline){ app.innerHTML = `<h1>Hello ${esc(me.name.split(' ')[0])}</h1><div class="box">No internet. You can make bills; they are sent by themselves when the internet is back.</div><div class="tiles">${canBill() ? t('billing', 'Billing', 'Make a bill') : ''}${t('bills', 'Bills', 'Bills made on this PC')}</div>`; return; }
-  app.innerHTML = `<h1>Hello ${esc(me.name.split(' ')[0])}</h1><p class="muted">${nice(today())}</p><div class="tiles">
-    ${canBill() ? t('billing', 'Billing', 'Make a bill') : ''}${Bill.mayBill(me) || can.books() ? t('bills', 'Bills', 'Find, exchange, print again') : ''}
+  app.innerHTML = `<h1>Hello ${esc(me.name.split(' ')[0])}</h1><p class="muted">${nice(today())}</p><div id="mine">${can.owner() ? badge.mine : ''}</div>${dayBanner()}<div class="tiles">
+    ${canBill() ? t('billing', 'Billing', needsOpening() ? 'Open the day first' : 'Make a bill') : ''}${Bill.mayBill(me) || can.books() ? t('bills', 'Bills', 'Find, exchange, print again') : ''}
     ${dayTiles(t)}
     ${can.owner() ? t('watch', 'Security and exceptions', 'Cancelled bills, discounts, cash, logins', badge.n) + t('sibi', 'Compare with SiBi', 'Check each day against SiBi') : ''}
     ${can.books() ? t('perf', 'Shop performance', 'Target, sales, busy hours, salesmen') : ''}
@@ -144,7 +144,7 @@ function home(){
     ${me.role !== 'accountant' ? t('counting', 'Count boxes', 'Check pairs received', myCounts().length) : ''}
     ${me.role !== 'accountant' ? t('stock', 'Items and stock', 'Items bought in this app') : ''}${can.owner() ? t('oldstock', 'Old stock from SiBi', 'Bring in stock with its old stickers') : ''}
     ${can.buy() || can.books() ? t('suppliers', 'Suppliers', can.owner() ? 'Add and edit' : can.buy() ? 'Add and see' : 'Names and details') : ''}
-    ${can.owner() ? t('today', 'Today’s list', 'New prices, payments, shoes to check') + t('staff', 'Staff and shop PC', 'Logins, roles, PINs') : ''}</div>
+    ${can.owner() ? t('today', 'Today’s list', 'New prices, payments, shoes to check') + t('logins', 'Logins', 'Who logged in, when, on which computer') + t('staff', 'Staff and shop PC', 'Logins, roles, PINs') + t('custimport', 'Customers from SiBi', 'Bring in points and past bills') : ''}</div>
     <p class="muted small">Trial version ${VERSION}. SiBi, Hisab and the catalog keep running as usual; nothing here changes them.</p>`; watchBadge();
 }
 VIEWS.home = home;

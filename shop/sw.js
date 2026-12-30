@@ -1,6 +1,6 @@
 /* Keeps the shop app's own files on the PC so it opens without internet. Bills and stock are not kept here (see box.js). */
-const V = '0.10.0', CACHE = 'shop-' + V;
-const FILES = ['./', 'style.css?v=' + V, ...['core', 'billcore', 'daycore', 'perfcore', 'watchcore', 'oldcore', 'box', 'ordercore', 'app', 'bill', 'back', 'day', 'order', 'perf', 'watch', 'old'].map(f => f + '.js?v=' + V), ...['firebase-app-compat', 'firebase-auth-compat', 'firebase-firestore-compat', 'qrcode'].map(f => 'vendor/' + f + '.js')];
+const V = '0.11.0', CACHE = 'shop-' + V;
+const FILES = ['./', 'style.css?v=' + V, ...['core', 'billcore', 'daycore', 'perfcore', 'watchcore', 'oldcore', 'custcore', 'box', 'ordercore', 'app', 'bill', 'back', 'day', 'order', 'perf', 'watch', 'old', 'cust'].map(f => f + '.js?v=' + V), ...['firebase-app-compat', 'firebase-auth-compat', 'firebase-firestore-compat', 'qrcode'].map(f => 'vendor/' + f + '.js')];
 self.addEventListener('install', e => e.waitUntil((async () => {
   const got = await Promise.all(FILES.map(async f => { const r = await fetch(f, { cache: 'reload' }); if (!r.ok) throw Error(f); return [f, r]; }));
   if (!(await got[0][1].clone().text()).includes('app.js?v=' + V)) throw Error('old page still being served; try again later');

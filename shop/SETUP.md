@@ -68,6 +68,15 @@ Then open https://catalog.srshoe.in/shop/ and log in. On the shop PC: Staff and 
 2. Mark as reviewed asks for a remark. The line and all remarks stay saved.
 3. Cleared bills, removed items, reprints, wrong PINs and approved computers are written down by themselves, also without internet (they are sent later).
 
+## Logins (owner only)
+**Home → Logins** shows every login: who, when, on which computer or phone, and wrong PINs. The same staff member coming back within 30 minutes on the same computer is counted once; the owner's login is counted every time. If the owner's login was used on the shop PC or on another phone, the owner's home page says so. The record is made by the app itself and there is no message to the phone: the owner must open the app to see it. **Change my password** is on the same page.
+
+## Opening the day comes first
+On the counter PC staff come straight to **Open the day** after logging in, when today is not open yet. Billing stays shut until the cash is counted.
+
+## Customers from SiBi (owner only)
+**Home → Customers from SiBi**: paste the customer list with points, then a sales report for a long time. The result is shown before saving. Pasting a newer list replaces the points and adds no bill twice; udhaar is never touched. While billing, the mobile number (or 3 letters of the name) shows points, past bills with date, value and discount. The points are printed on the bill with their date. SiBi keeps the real points: this app does not add or use them yet.
+
 ## Who may do what
 
 Staff and shop PC, Change, has two ticks for each person: **May make bills** and **May update the customer catalog**.

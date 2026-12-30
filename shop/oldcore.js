@@ -12,10 +12,13 @@
   // Codes whose ending is not the real size (SiBi's list of 30 Dec 2026). Without a size here, SiBi's name and size columns disagree: ask.
   const ODD = Object.fromEntries('N7549X5:3 N7549X3:5 N7481X11:11K N7481X12:12K N7481X13:13K N7469X14:1 N7473X11:11K N7473X12:12K N7473X13:13K N7654X5:4 N7654X7:5 N7654X8:7 N4641X10:1 N050X12K N050X13K N5895X10:1 N6014X6:7 N5208X5:10 N1759X17:19 N1767X13:12 N693X6 N693X7 N693X8 N693X9 N1687X7:5 N3275X10:9 N2051X7:9 N2541X9:10 N2548X8:9 N3260X7K:8K N3261X7K:9K N7607X10:6 N6824X10:6 N6038X11:10 N5160X8:9 N3384X9:9K N8250X9 N7698X81:8 N6571X6:10 N7369X9:8 N7369X8:9 N7974X4:2 N7974X2:3 N7974X3:4 N6656X11:11K N6656X12:12K N6656X13:13K N8704X11:11K N8704X12:12K N8704X13:13K N8711X11:11K N8711X12:12K N8711X13:13K N1207X37 N1207X39 N1207X40 N1119X38 N1119X39 N1119X40 N1119X41 N2254X36:37 N223X4 N223X5 N223X6 N223X7 N250X37 N250X38 N250X39'.split(' ').map(x => { const [c, z] = x.split(':'); return [c, z || '']; }));
   const stickerSize = code => { const c = String(code).trim().toUpperCase(); return c in ODD ? ODD[c] : sizeOf('', c); };
-  function parse(text){ // cells copied from Excel: tabs between cells, quotes round a cell that has a line break
+  function cells(text){ // copied from Excel: tabs between cells, quotes round a cell that has a line break
     const rows = [[]]; let cell = '', q = false, s = String(text || '').replace(/\r\n?/g, '\n');
     for (let i = 0; i < s.length; i++){ const ch = s[i]; if (q){ if (ch === '"' && s[i + 1] === '"'){ cell += '"'; i++; } else if (ch === '"') q = false; else cell += ch; } else if (ch === '"' && !cell) q = true; else if (ch === '\t' || ch === '\n'){ rows[rows.length - 1].push(cell.trim()); cell = ''; if (ch === '\n') rows.push([]); } else cell += ch; }
-    rows[rows.length - 1].push(cell.trim()); const L = rows.filter(r => r.some(Boolean)), hits = r => r.filter(c => Object.values(ALIAS).some(a => a.includes(C.key(c)))).length;
+    rows[rows.length - 1].push(cell.trim()); return rows;
+  }
+  function parse(text){
+    const L = cells(text).filter(r => r.some(Boolean)), hits = r => r.filter(c => Object.values(ALIAS).some(a => a.includes(C.key(c)))).length;
     let h = -1, best = 1; L.slice(0, 15).forEach((r, i) => { if (hits(r) > best){ best = hits(r); h = i; } });
     const head = h < 0 ? (L[0] || []).map((_, i) => 'Column ' + (i + 1)) : L[h], guess = {}; if (h >= 0) Object.entries(ALIAS).forEach(([k, a]) => { const i = a.map(x => head.findIndex(c => C.key(c) === x)).find(i => i >= 0); if (i !== undefined) guess[k] = i; });
     // SiBi puts the MRP heading over an empty column: take the filled column without a heading right after it
@@ -53,6 +56,6 @@
     const L = Object.values(out), B = L.flatMap(i => Object.values(i.batches));
     return { items: out, bad, notes, stats: { items: L.length, bars: B.length, pairs: B.reduce((t, b) => t + b.q, 0), rows: rows.length } };
   }
-  const api = { stickerSize, FIELDS, parse, plan, baseCode, sizeOf };
+  const api = { stickerSize, FIELDS, cells, parse, plan, baseCode, sizeOf };
   if (typeof module !== 'undefined') module.exports = api; else root.Old = api;
 })(typeof self !== 'undefined' ? self : this);
