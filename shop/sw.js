@@ -1,5 +1,5 @@
 /* Keeps the shop app's own files on the PC so it opens without internet. Bills and stock are not kept here (see box.js). */
-const V = '0.9.1', CACHE = 'shop-' + V;
+const V = '0.9.2', CACHE = 'shop-' + V;
 const FILES = ['./', 'style.css?v=' + V, ...['core', 'billcore', 'daycore', 'perfcore', 'watchcore', 'oldcore', 'box', 'ordercore', 'app', 'bill', 'back', 'day', 'order', 'perf', 'watch', 'old'].map(f => f + '.js?v=' + V), ...['firebase-app-compat', 'firebase-auth-compat', 'firebase-firestore-compat', 'qrcode'].map(f => 'vendor/' + f + '.js')];
 self.addEventListener('install', e => e.waitUntil((async () => {
   const got = await Promise.all(FILES.map(async f => { const r = await fetch(f, { cache: 'reload' }); if (!r.ok) throw Error(f); return [f, r]; }));

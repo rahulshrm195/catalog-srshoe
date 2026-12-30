@@ -33,7 +33,10 @@ async function oldBack(kind){
     B.back = { src: kind, no: '', old, again, day: f.day, mode: 'new', max: 0, lines: [{ k: bar || rid(), code: it ? it.code : '', bar, name: C.tidy(f.name), size: f.size.toUpperCase(), p: C.r2(C.num(f.p)), left: 1, take: 1, cond: f.cond, nosticker: false, disc: false }] }; store1(); drawBill(); });
 }
 function backScan(bar){
-  const l = B.back.lines.find(x => x.bar === bar), it = Shelf.map[Shelf.bars.get(bar)]; if (!l){ beep(); return toast(`${nameOf(it)}, size ${it.batches[bar].s} is not on ${B.back.no}. For a new pair, press “Now the new pairs”`, true); }
+  const it = Shelf.map[Shelf.bars.get(bar)]; backMark(B.back.lines.find(x => x.bar === bar), nameOf(it), it.batches[bar].s);
+}
+function backMark(l, name, size){
+  if (!l){ beep(); return toast(`${name}, size ${size} is not on ${B.back.no}. For a new pair, press “Now the new pairs”`, true); }
   if (l.take >= l.left){ beep(); return toast('That pair is already marked. For a new pair, press “Now the new pairs”', true); } l.take++; l.nosticker = false; store1(); drawBack(); billSide(); $('#scan').focus();
 }
 function drawBack(){
