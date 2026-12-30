@@ -224,12 +224,20 @@ function hits(){
   const L = C.search(shelfIndex(), words, 12).map(x => itemOf(x.code)); box.classList.toggle('hidden', !L.length);
   box.innerHTML = L.map(i => `<button data-pick="${esc(i.code)}">${i.img ? `<img class="th" src="${esc(i.img)}" loading="lazy" alt="">` : '<span class="th"></span>'}<span><b>${esc(nameOf(i))}</b><br><span class="muted small">${esc(i.code)}</span></span></button>`).join(''); $$('[data-pick]', box).forEach(b => b.onclick = () => pickSize(b.dataset.pick));
 }
+/* The old sticker carries SiBi's own code: N9096X2 is shoe N9096 in size 2. The price comes from the catalog list. */
+function oldSticker(text){
+  const t = String(text).trim().toUpperCase(), code = Old.baseCode(t); if (code === t || !itemOf(code) || itemOf(t)) return null; const size = Old.sizeOf('', t), p = Shelf.byCode.get(code);
+  const known = Object.values((Shelf.map[code] || {}).batches || {}).some(b => b.old), s = known ? null : ((p && p.sizes) || []).find(s => typeof s === 'object' && String(s.label).toUpperCase() === size && s.price > 0);
+  return { code, size, line: s ? { ...lineOf(itemOf(code)), bar: '', size: String(s.label), mrp: 0, rate: s.price, old: true } : null };
+}
 function scanned(text){
   let t = text.trim(); if (!t) return; if (!Shelf.bars.has(t) && Shelf.bars.has(t.toUpperCase())) t = t.toUpperCase(); const clear = () => { $('#scan').value = ''; $('#hits').classList.add('hidden'); };
   if (/^CN-/i.test(t)){ clear(); return useNote(t.toUpperCase()); } if (/^(TR|SR)[A-F]?-\d+$/i.test(t)){ clear(); return startBack(t.toUpperCase()); }
   if (B.back && B.back.mode === 'back' && Shelf.bars.has(t)){ clear(); return backScan(t); }
   if (Shelf.bars.has(t)){ clear(); const code = Shelf.bars.get(t); if (code === 'BAG') return; return addBatch(code, t); }
   const code = t.toUpperCase(); if (itemOf(code) && code !== 'BAG'){ clear(); return pickSize(code); }
+  const o = oldSticker(t); if (o){ clear(); if (B.back && B.back.mode === 'back') return backMark(B.back.lines.find(x => !x.bar && x.code === o.code && x.size === o.size), nameOf(itemOf(o.code)), o.size);
+    if (o.line) return addLine(o.line); beep(); toast(`Size ${o.size} of this shoe is not in the list. Look at the box and pick the size`, true); return pickSize(o.code); }
   if (/^\d{6,}$/.test(t)){ clear(); beep(); return toast('Barcode ' + t + ' is not known. Type the name or code', true); }
   const first = $('#hits [data-pick]'); if (first && !$('#hits').classList.contains('hidden')) return first.click(); beep(); toast('Nothing found for “' + t + '”', true);
 }
@@ -351,11 +359,11 @@ document.addEventListener('keydown', e => {
   if (view !== 'billing' || !me || !B || dlg.open || !$('#scan')) return; const el = e.target, scan = $('#scan');
   if (e.key === 'F2'){ e.preventDefault(); scan.focus(); scan.select(); return; } if (e.key === 'F4'){ e.preventDefault(); return void holdKey(); } if (e.key === 'F8'){ e.preventDefault(); if (!e.repeat) saveBill(); return; }
   if (e.key === 'F9'){ e.preventDefault(); return void startBack(); }
-  // A scanner types a whole number in a flash. Wherever the cursor is, it is a scan, not a price or a mobile number.
-  if (/^[0-9]$/.test(e.key)){ if (e.timeStamp - keys.t > 60 || keys.el !== el) keys = { s: '', el, was: el.value }; keys.s += e.key; keys.t = e.timeStamp; }
+  // A scanner types a whole code in a flash. Wherever the cursor is, it is a scan, not a price or a mobile number.
+  if (/^[0-9a-z.]$/i.test(e.key)){ if (e.timeStamp - keys.t > 60 || keys.el !== el) keys = { s: '', el, was: el.value }; keys.s += e.key; keys.t = e.timeStamp; }
   if (e.key === 'Enter'){
-    const fast = keys.s.length >= 8 && e.timeStamp - keys.t < 60 && el !== scan;
-    if (fast && el.tagName === 'INPUT' && Shelf.bars.has(keys.s)){ e.preventDefault(); el.value = keys.was; el.dispatchEvent(new Event('input')); const s = keys.s; keys.s = ''; return scanned(s); }
+    const fast = keys.s.length >= 5 && e.timeStamp - keys.t < 60 && el !== scan;
+    if (fast && el.tagName === 'INPUT' && ((keys.s.length >= 8 && Shelf.bars.has(keys.s)) || oldSticker(keys.s))){ e.preventDefault(); el.value = keys.was; el.dispatchEvent(new Event('input')); const s = keys.s; keys.s = ''; return scanned(s); }
     if (el === scan){ e.preventDefault(); return scanned(scan.value); }
     if (el.tagName === 'INPUT' && el.type !== 'checkbox'){ e.preventDefault(); el.blur(); billLines(); scan.focus(); return; }
   }
