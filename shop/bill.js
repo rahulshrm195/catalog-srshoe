@@ -162,8 +162,10 @@ function lineEvents(box){
   box.oninput = e => { const i = at(e), l = B.lines[i], d = e.target.dataset; if (!l) return; if (d.lq !== undefined) l.qty = /^\d+$/.test(e.target.value.trim()) ? +e.target.value : 0; else if (d.ld !== undefined) l.disc = e.target.value.trim(); else return; changed(); };
   box.onchange = e => { const l = B.lines[at(e)]; if (l && e.target.dataset.lt !== undefined){ l.discType = e.target.value; changed(); } };
 }
+const lastQty = new WeakMap(); // the last good quantity of each line: an empty or 0 quantity goes back to it
 function billLines(){
   const box = $('#lines'); if (!box || !B) return; if (box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return billSide(); // don't pull the box away while someone types in it
+  const zero = B.lines.filter(l => !(l.qty >= 1)); zero.forEach(l => l.qty = lastQty.get(l) || 1); B.lines.forEach(l => lastQty.set(l, l.qty)); if (zero.length){ store1(); beep(); toast(`Quantity can’t be 0. ${zero[0].name} is back to ${zero[0].qty}. To take it off, press Remove`, true); }
   B.lines.forEach(l => l.top = Math.max(l.top || 0, l.qty)); // a quantity made smaller later is noted on the bill
   $('#hold').textContent = B.lines.length || B.back ? 'Hold (F4)' : `On hold: ${held.length} (F4)`;
   box.innerHTML = B.lines.length ? `<table class="bl"><tbody><tr><th></th><th>Item</th><th>Size</th><th class="right">MRP</th><th class="right">Rate</th><th>Qty</th><th>Discount</th><th class="right">Amount</th><th></th></tr>${B.lines.map(lineRow).join('')}</tbody></table>` : `<p class="muted center" style="padding:26px 0">${B.back ? 'No new pair yet' : 'Scan the first pair'}</p>`;
@@ -363,7 +365,7 @@ document.addEventListener('keydown', e => {
   if (/^[0-9a-z.]$/i.test(e.key)){ if (e.timeStamp - keys.t > 60 || keys.el !== el) keys = { s: '', el, was: el.value }; keys.s += e.key; keys.t = e.timeStamp; }
   if (e.key === 'Enter'){
     const fast = keys.s.length >= 5 && e.timeStamp - keys.t < 60 && el !== scan;
-    if (fast && el.tagName === 'INPUT' && ((keys.s.length >= 8 && Shelf.bars.has(keys.s)) || oldSticker(keys.s))){ e.preventDefault(); el.value = keys.was; el.dispatchEvent(new Event('input')); const s = keys.s; keys.s = ''; return scanned(s); }
+    if (fast && el.tagName === 'INPUT' && ((keys.s.length >= 8 && Shelf.bars.has(keys.s)) || oldSticker(keys.s))){ e.preventDefault(); el.value = keys.was; el.dispatchEvent(new Event('input', { bubbles: true })); const s = keys.s; keys.s = ''; return scanned(s); }
     if (el === scan){ e.preventDefault(); return scanned(scan.value); }
     if (el.tagName === 'INPUT' && el.type !== 'checkbox'){ e.preventDefault(); el.blur(); billLines(); scan.focus(); return; }
   }
