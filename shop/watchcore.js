@@ -82,7 +82,13 @@ function dayOf(bills){ const L = bills.filter(b => !b.cancelled && !b.dup && !b.
 const tail = no => { const m = String(no).match(/(\d+)\D*$/); return m ? +m[1] : null; };
 /* Two columns copied from Excel: bill number and amount. An item-wise list repeats the number, so its amounts are added up. */
 function readList(text){
-  const M = new Map(); String(text || '').split(/\r?\n/).forEach(row => { const c = row.split(row.includes('\t') ? '\t' : /\s+/).map(x => x.trim()).filter(Boolean); if (c.length < 2 || !/\d/.test(c[0])) return; const a = c[c.length - 1].replace(/[₹,\s]/g, ''); if (!/^-?\d+(\.\d+)?$/.test(a)) return; const k = C.key(c[0]), x = M.get(k) || { no: c[0], amount: 0 }; x.amount = r2(x.amount + +a); M.set(k, x); }); return [...M.values()];
+  // The whole SiBi sales report, found by its headings, or just the two columns: number first, amount last
+  const M = new Map(), T = String(text || '').split(/\r?\n/).map(row => row.split(row.includes('\t') ? '\t' : /\s+/).map(x => x.trim())), find = (r, L) => r.findIndex(c => L.includes(C.key(c)));
+  const NO = ['invoiceno', 'invoicenumber', 'billno', 'billnumber'], AMT = ['amount', 'netamount', 'billamount', 'netamt'], h = T.findIndex(r => r.length > 4 && find(r, NO) >= 0 && find(r, AMT) >= 0), at = h < 0 ? null : [find(T[h], NO), find(T[h], AMT)];
+  T.slice(h + 1).forEach(r => { if (r.some(x => /^(grand )?total:?$/i.test(x))) return; const c = r.filter(Boolean); if (!at && (c.length < 2 || c.length > 4)) return;
+    const no = at ? r[at[0]] || '' : c[0], a = String((at ? r[at[1]] : c[c.length - 1]) || '').replace(/[₹,\s]/g, ''); if (!/\d/.test(no) || !/^-?\d+(\.\d+)?$/.test(a)) return;
+    const k = C.key(no), x = M.get(k) || { no, amount: 0 }; x.amount = r2(x.amount + +a); M.set(k, x); });
+  return [...M.values()];
 }
 /* Statuses, strictest last. Nothing is rounded: one paisa is a difference.
    pending: nothing typed yet. different: something does not fit. partial: what was checked fits, but figures are missing.
