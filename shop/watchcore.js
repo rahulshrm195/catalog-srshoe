@@ -34,18 +34,21 @@ function events({ bills, logs, days, cash, series = {}, hours = ['09:00', '22:30
     if (b.at){ const late = Math.round((b.at - Date.parse(b.madeAt)) / 6e4); if (late < -5) add('orange', 'number', 'clock_' + b.no, { ...x, text: 'The PC’s clock was ahead of the real time' }); else if (late > 60) add(late > 720 ? 'red' : 'orange', 'number', 'late_' + b.no, { ...x, text: `Reached the database ${late > 1439 ? Math.round(late / 1440) + ' days' : Math.round(late / 60) + ' hours'} after it was made. The internet was off, or the PC’s clock is wrong` }); }
   });
   const by = {}; bills.forEach(b => (by[b.series] = by[b.series] || []).push(b.seq)); Object.entries(by).forEach(([s, L]) => { const g = gaps(L, series[s]); if (g.length) add('red', 'number', `gap_${s}_${g[0]}_${g.length}`, { day: today, t: Date.parse(today), text: `Bill ${g.length === 1 ? 'number is' : 'numbers are'} missing: ${g.slice(0, 10).map(n => s + '-' + n).join(', ')}${g.length > 10 ? ' and more' : ''}` }); });
-  const again = {};
+  const again = {}, mine = {};
   logs.forEach(l => { const x = { day: l.day, t: l.madeAt ? Date.parse(l.madeAt) : l.at, who: l.whoName ?? l.byName, no: l.no || '', amount: l.amount || 0, text: l.text }, key = 'log_' + (l.nid || l.id);
     if (l.type === 'practice') add('orange', 'bill', key, x);
     else if (l.type === 'cleared') add('orange', 'bill', key, x);
     else if (l.type === 'reprint'){ again[l.no] = (again[l.no] || 0) + 1; add(again[l.no] > 1 ? 'orange' : 'green', 'bill', key, x); }
     else if (l.type === 'badlogin') add(l.locked ? 'red' : 'orange', 'access', key, x);
+    else if (l.type === 'login' && l.owner){ const g = mine[l.day + '_' + l.pc] = mine[l.day + '_' + l.pc] || { L: [], x, l, fresh: false }; g.L.push(x.t); g.fresh = g.fresh || l.fresh; }
     else if (l.type === 'login') add('green', 'access', key, x);
     else if (l.type === 'device' || l.type === 'staff') add('orange', 'access', key, x);
     else if (['fix', 'approval', 'draft'].includes(l.type)) add('orange', 'buy', key, x);
     else if (l.type === 'purchase' || l.type === 'price') add('green', 'buy', key, x);
     else if (l.type === 'damaged') add('orange', 'stock', key, x);
     else if (l.type === 'udhaar') add('orange', 'pay', key, x); });
+  // The owner's own login: one line for each day and computer, new again when it is used once more
+  Object.entries(mine).forEach(([k, g]) => { const T = g.L.sort((a, b) => a - b), n = T.length, at = t => new Date(t + 198e5).toISOString().slice(11, 16); add(g.fresh ? 'red' : g.l.shop ? 'orange' : 'green', 'access', `own_${k}_${n}`, { ...g.x, t: T[n - 1], own: g.fresh || !!g.l.shop, text: `Owner login used on ${g.l.where}${g.fresh ? ', for the first time there' : ''}: ${T.slice(-6).map(at).join(', ')}${n > 6 ? ` and ${n - 6} more` : ''}` }); });
   days.forEach(d => { const o = d.open || {}, c = d.close, gap = (what, n, who, key, why) => { if (n) add(Math.abs(n) >= BIG_GAP ? 'red' : 'orange', 'cash', `${key}_${d.day}`, { day: d.day, t: Date.parse(d.day), who, amount: Math.abs(n), text: `${what}: ${money(Math.abs(n))} ${n < 0 ? 'short' : 'extra'}${why ? '. Reason: ' + why : ''}` }); };
     gap('Cash at opening', o.diff || 0, o.byName, 'open', o.reason);
     if (c){ gap('Cash at closing', c.diff, c.byName, 'close', c.reason); gap('UPI at closing', c.upiDiff, c.byName, 'upi', c.reason); gap('Card at closing', c.cardDiff, c.byName, 'card', c.reason);
