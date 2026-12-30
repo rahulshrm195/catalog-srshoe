@@ -118,3 +118,21 @@ Home, Old stock from SiBi. Paste the stock list from Excel, check the columns, p
 | 10 | **Backup and recovery**: full backup on the owner's computer | The file is there. Pull the network cable, make one trial bill, plug it in: the bill arrives once |
 
 SiBi stays the official billing until ten days in a row are Fully reconciled and the owner says so.
+
+## Receive goods (0.12.0)
+
+The shop's GRN as five guided steps, for any staff login. Home → Store work → **Receive goods** → New delivery.
+
+1. **Open and count** (any staff): supplier, bill number, pairs on the bill, cartons, two counts. Goes on only when both counts are the same.
+2. **Check the bill** (purchase staff): the ten-step check, bill right or what is wrong, photo of the bill, compared with our order.
+3. **Record the stock** (any staff): article, MRP from the box, colours, sizes, pairs. Must add up to the count.
+4. **Check the quality** (any staff): six checks.
+5. **Sign off** (any staff): summary, WhatsApp, print.
+
+- Steps 2, 3 and 4 can be done in any order after step 1. Every step keeps who did it and when. Everything saves by itself; another person can go on.
+- After the sign-off purchase staff press **Add the rates**. It becomes a normal purchase entry with everything else filled in, and stock changes only when that is saved.
+- Purchase rates are never kept in a delivery. The bill photo shows rates, so only purchase staff take and see it.
+- When another person recorded the stock, no extra box count is needed. When the same person recorded it and adds the rates, somebody else counts, as before.
+- The owner sees a box on the home page when a signed-off delivery has a problem.
+- Needs the area `erp_receipts` in the Firebase rules. Until those are published the screen says so, and Purchases → New purchase (quick entry) works as before.
+- Data: `erp_receipts/{id}`; the purchase gets the same id. `status` is open, done, saved. Every save is the next `v`.

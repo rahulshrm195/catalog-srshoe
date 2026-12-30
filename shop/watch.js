@@ -106,7 +106,7 @@ VIEWS.sibi = async day => {
 
 /* ---------- backup: everything in the database, and what is still only on this PC, in one file on the owner's own computer ---------- */
 const KEEP = ['users', 'devices', 'lists', 'suppliers', 'orders', 'drafts', 'counts', 'approvals', 'purchases', 'purchase_costs', 'fixes', 'costs', 'items', 'series', 'bills', 'oldrets', 'notes', 'customers', 'damaged', 'bagouts', 'days', 'cash', 'discasks', 'settings', 'targets', 'log'];
-const LATER = ['itemkeys', 'billkeys', 'logins']; // can be listed only after the new rules are published; until then the user IDs are asked one by one and the restore tool works out the other two
+const LATER = ['itemkeys', 'billkeys', 'logins', 'receipts']; // can be listed only after the new rules are published; until then the user IDs are asked one by one and the restore tool works out the other two
 const plainly = v => v && v.toMillis ? { time: v.toDate().toISOString() } : Array.isArray(v) ? v.map(plainly) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plainly(x)])) : v;
 function saveFile(name, obj){ const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(obj)], { type: 'application/json' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9000); }
 const onThisPC = async () => ({ unsent: await Promise.all((await Box.all('out')).sort((a, b) => a.n - b.n).map(o => Box.get('bills', o.no))), open: await Box.all('open'), practice: (await Box.meta('practice') || {}).list || [], notes: await Box.meta('notes') || [] });
