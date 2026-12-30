@@ -15,4 +15,6 @@ const app={N100:{code:'N100',batches:{10000001:{s:'8',q:4,p:'P-1'}}},S1001:{code
 // again with a newer file: set, not added; sales after the file are taken off; what is gone goes to 0
 const F=[row('N100X8','ZED','8','5','999','AB-1'),row('N100X9','ZED','9','3','999','AB-2')];r=go(F);const have={N100:{code:'N100',article:'ZED',batches:r.items.N100.batches}};
 r=go(F,{items:have});a.equal(r.stats.pairs,8);r=go(F,{items:have,sold:{'AB-1':2,'AB-2':-1}});a.equal(r.items.N100.batches['AB-1'].q,3);a.equal(r.items.N100.batches['AB-2'].q,4);r=go(F.slice(1),{items:have});a.equal(r.items.N100.batches['AB-1'].q,0);a.match(r.notes[0].text,/Not in this file/);
+// SiBi's own layout: no barcode column, and the MRP heading stands over an empty column
+p=O.parse('\tCode\tGroup\tSub-Group\tName\tDesc\tStock\tRate\tSP Amt\tSP_1\tSP_2\tMRP\t\t\tTax Rate\tHSN\n\tN100X8\tZED\tG_C\tZED 8\t8\t2\t399\t798\t399\t399\t\t\t499\t5\t64\n\t\tZED Total\t\t\t\t2\t\t798');a.equal(p.guess.mrp,13);a.equal(p.guess.bar,undefined);r=O.plan(p.rows,{...p.guess,bar:p.guess.code});a.deepEqual(r.items.N100.batches.N100X8,{s:'8',m:499,r:399,q:2,mo:'',p:'OLD',old:true});a.equal(r.stats.pairs,2);a.equal(r.bad.length,0);
 console.log('old stock ok');

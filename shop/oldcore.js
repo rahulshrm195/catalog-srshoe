@@ -15,7 +15,10 @@
     rows[rows.length - 1].push(cell.trim()); const L = rows.filter(r => r.some(Boolean)), hits = r => r.filter(c => Object.values(ALIAS).some(a => a.includes(C.key(c)))).length;
     let h = -1, best = 1; L.slice(0, 15).forEach((r, i) => { if (hits(r) > best){ best = hits(r); h = i; } });
     const head = h < 0 ? (L[0] || []).map((_, i) => 'Column ' + (i + 1)) : L[h], guess = {}; if (h >= 0) Object.entries(ALIAS).forEach(([k, a]) => { const i = a.map(x => head.findIndex(c => C.key(c) === x)).find(i => i >= 0); if (i !== undefined) guess[k] = i; });
-    return { head, rows: L.slice(h + 1), guess };
+    // SiBi puts the MRP heading over an empty column: take the filled column without a heading right after it
+    const body = L.slice(h + 1), full = i => body.some(r => r[i]);
+    if (h >= 0) Object.keys(guess).forEach(k => { let i = guess[k]; if (full(i)) return; while (++i < Math.max(...body.map(r => r.length), 0) && !head[i]) if (full(i)){ guess[k] = i; return; } });
+    return { head, rows: body, guess };
   }
   /* items: what the app has now. sold: { barcode: pairs sold in the app after the file was made }. next: the app's next sticker number. */
   function plan(rows, col, { items = {}, sold = {}, next = 10000001 } = {}){
