@@ -36,6 +36,15 @@ Then open https://catalog.srshoe.in/shop/ and log in. On the shop PC: Staff and 
 3. When goods come, open the order and press Goods came. The purchase entry opens with what is still to come; change it to what the supplier's bill says.
 4. The order closes by itself when everything has come. If the rest will not come, press Close order and give the reason.
 
+## Goods received (the old GRN app, now inside Purchases)
+
+1. Purchases, New purchase. Pick the supplier, or press Add a new supplier. Staff can type name, mobile and GSTIN; bank details stay with the owner.
+2. Open the boxes, count all pairs twice and type both counts. They must be the same, and equal to what is typed under Articles.
+3. Type the articles in the grid, then the bill total and payment.
+4. Check the bill line by line and mark the six quality checks. A problem needs a note: what is wrong and on which shoes.
+5. Send for box count. Another person counts, then Save and add stock.
+6. On the saved purchase: Send on WhatsApp, Print GRN (A4, no purchase prices, for typing the same goods into SiBi) and Print stickers.
+
 ## Shop performance
 
 1. Home, Shop performance, Set the target. Type one figure for the month. The app shares it over the days, with more for Saturday and Sunday (you choose how much more).

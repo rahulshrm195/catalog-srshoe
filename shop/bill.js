@@ -350,10 +350,8 @@ function receipt(b, dup){
   ${p.cash ? row('Cash', C.money(p.cash)) : ''}${p.upi ? row('UPI', C.money(p.upi)) : ''}${p.card ? row('Card', C.money(p.card)) : ''}${p.change ? row('Received ' + C.money(p.received), 'Returned ' + C.money(p.change)) : ''}${p.due ? row('<b>On udhaar</b>', '<b>' + C.money(p.due) + '</b>') : ''}${g.cash ? row('Paid back in cash', C.money(g.cash)) : ''}${g.upi ? row('Paid back by UPI', C.money(g.upi)) : ''}${g.due ? row('Taken off udhaar', C.money(g.due)) : ''}<hr><div class="c">${esc(s.footer || 'Size exchange within 7 days with this bill.')}<br>srshoes.in</div>${b.practice ? '' : `<div class="bc">${C.barcodeSvg(b.no)}</div>`}${g.note && !b.practice ? `<hr><div class="c bx"><b class="nm">CREDIT NOTE</b><br><b>CN-${esc(b.no)}</b><br><b class="nm">${C.money(g.note)}</b><br>Use once, by ${nice(noteOf(b, 0).until)}</div><div class="bc">${C.barcodeSvg('CN-' + b.no)}</div>` : ''}</div>`;
 }
 const printBill = (b, dup) => printSlip(receipt(b, dup));
-function printSlip(html){
-  const box = $('#print'); box.innerHTML = html; box.classList.add('measure'); const h = Math.ceil(box.firstElementChild.getBoundingClientRect().height * 25.4 / 96) + 6; box.classList.remove('measure');
-  box.insertAdjacentHTML('afterbegin', `<style>@page{size:80mm ${Math.max(h, 80)}mm;margin:0}</style>`); setTimeout(() => window.print(), 50);
-}
+/* No page length here: the printer's own paper is 210 mm long, and Windows puts a shorter page in the middle of it, which leaves a blank top. */
+function printSlip(html){ $('#print').innerHTML = '<style>@page{margin:0}</style>' + html; setTimeout(() => window.print(), 50); }
 
 /* ---------- keys and scanner ---------- */
 let keys = { t: 0, s: '', el: null, was: '' };
