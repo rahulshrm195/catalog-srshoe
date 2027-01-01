@@ -15,7 +15,7 @@
      CONFIG — edit these three blocks, then deploy.
      ============================================================ -->
 <script>
-const APP_VERSION = "1.17.0"; // bump this on every reupload — shown in Admin so you can confirm the live file
+const APP_VERSION = "1.18.0"; // bump this on every reupload — shown in Admin so you can confirm the live file
 
 const CONFIG = {
   // 1) Paste your Firebase project config here (Project settings → Your apps → Web app).
@@ -1964,7 +1964,10 @@ const SAMPLE=[
   {id:'N5282',displayName:'Lancer Candy Black',brand:'LANCER',gender:'Women',category:'Chappals',color:'Black',priceMin:299,priceMax:299,mapped:true,inStock:true,sizes:[{label:'4',num:4,stock:4},{label:'5',num:5,stock:3},{label:'6',num:6,stock:1},{label:'8',num:8,stock:4}]},
   {id:'N6912',displayName:'Aerowalk AT94 Brown',brand:'Aerowalk',gender:'Women',category:'Sandals',color:'Brown',priceMin:689,priceMax:689,mapped:true,inStock:true,sizes:[{label:'37',num:37,stock:2},{label:'38',num:38,stock:2},{label:'39',num:39,stock:2},{label:'40',num:40,stock:1}]}
 ];
-const cf={ brand:'', gender:'', category:'', size:'', color:'', pmin:'', pmax:'' };
+// Several choices inside one group mean "any of these" (Black or White); different groups must all match.
+const CF_GROUPS=['gender','brand','color','category','size'];
+const noFilters=()=>({ brand:[], gender:[], category:[], size:[], color:[], pmin:'', pmax:'' });
+let cf=noFilters();
 function nameOf(p){ return tidyName(p.displayName||p.rawName||p.id); }
 function brandOf(p){ return tidyCase(p.brand||p.autoBrand||''); }
 function genderOf(p){ return p.gender||p.autoGender||''; }
@@ -2005,26 +2008,22 @@ function tidyName(v){ return memo('n',v,v=>{
   return v.replace(/_/g,' ');
 }); }
 
-function activeCount(){ return ['brand','gender','category','size','color'].filter(k=>cf[k]).length + ((cf.pmin||cf.pmax)?1:0); }
+function activeCount(){ return CF_GROUPS.reduce((n,k)=>n+cf[k].length,0) + ((cf.pmin||cf.pmax)?1:0); }
 function renderActiveFilters(){
   const n=activeCount();
   const fc=$('#filterCount'); fc.textContent=n; fc.classList.toggle('hidden',n===0);
   $('#filterBtn').classList.toggle('active',n>0);
   const bar=$('#activeFilters');
   if(!n){ bar.innerHTML=''; return; }
-  const chips=[];
-  const add=(k,txt)=>chips.push(`<span class="af-chip">${esc(txt)} <button data-clr="${k}">×</button></span>`);
-  if(cf.gender) add('gender',cf.gender);
-  if(cf.brand) add('brand',cf.brand);
-  if(cf.color) add('color',cf.color);
-  if(cf.category) add('category',cf.category);
-  if(cf.size) add('size','Size '+cf.size);
-  if(cf.pmin||cf.pmax) add('price',`${CONFIG.currency}${cf.pmin||0}–${cf.pmax||'∞'}`);
+  const chip=(k,v,txt)=>`<span class="af-chip">${esc(txt)} <button data-clr="${k}" data-v="${esc(v)}" aria-label="Remove ${esc(txt)}">×</button></span>`;
+  const chips=CF_GROUPS.flatMap(k=>cf[k].map(v=>chip(k,v,k==='size'?'Size '+v:v)));
+  if(cf.pmin||cf.pmax) chips.push(chip('price','',`${CONFIG.currency}${cf.pmin||0}–${cf.pmax||'∞'}`));
   bar.innerHTML=chips.join('')+`<button class="af-clear" id="clearAll">Clear all</button>`;
-  $$('#activeFilters [data-clr]').forEach(b=>b.onclick=()=>{ const k=b.dataset.clr; if(k==='price'){cf.pmin='';cf.pmax='';} else cf[k]=''; renderActiveFilters(); renderClient(); });
-  $('#clearAll').onclick=()=>{ Object.keys(cf).forEach(k=>cf[k]=''); renderActiveFilters(); renderClient(); };
+  $$('#activeFilters [data-clr]').forEach(b=>b.onclick=()=>{ const k=b.dataset.clr; if(k==='price'){cf.pmin='';cf.pmax='';} else cf[k]=cf[k].filter(v=>v!==b.dataset.v); renderActiveFilters(); renderClient(); });
+  $('#clearAll').onclick=()=>{ cf=noFilters(); renderActiveFilters(); renderClient(); };
 }
 function openFilterPanel(){
+  const d=noFilters(); Object.keys(d).forEach(k=>d[k]=Array.isArray(cf[k])?cf[k].slice():cf[k]); // nothing changes until Show is pressed
   const uniq=arr=>[...new Set(arr.filter(Boolean))];
   const brands=uniq(cachedProducts.map(brandOf)).sort();
   const genders=uniq(cachedProducts.map(genderOf)).sort();
@@ -2033,10 +2032,11 @@ function openFilterPanel(){
   const sizes=uniq(cachedProducts.flatMap(p=>(p.sizes||[]).filter(s=>s.stock>0).map(s=>s.label)))
     .sort((a,b)=>{const na=parseFloat(a),nb=parseFloat(b); return (isNaN(na)||isNaN(nb))?String(a).localeCompare(b):na-nb;});
   const group=(title,key,items,sz)=> items.length?`<div class="fgroup"><h4>${title}</h4><div class="chips">`+
-    items.map(v=>`<button class="chip ${sz?'size':''} ${cf[key]===v?'on':''}" data-fk="${key}" data-fv="${esc(v)}">${esc(v)}</button>`).join('')+`</div></div>`:'';
+    items.map(v=>`<button class="chip ${sz?'size':''} ${d[key].includes(v)?'on':''}" aria-pressed="${d[key].includes(v)}" data-fk="${key}" data-fv="${esc(v)}">${esc(v)}</button>`).join('')+`</div></div>`:'';
   openSheet(`
     <div class="sheet-head"><h2>Filters</h2><button class="x" onclick="closeSheet()">×</button></div>
     <div class="sheet-body">
+      <p class="sub" style="margin:0 0 12px">You can pick more than one in every group.</p>
       ${group('For','gender',genders)}
       ${group('Brand','brand',brands)}
       ${group('Colour','color',colors)}
@@ -2052,30 +2052,33 @@ function openFilterPanel(){
         <button class="btn ghost" id="fReset">Reset</button>
       </div>
     </div>`,true);
+  const count=()=>{ const n=clientMatches(d).length; $('#fApply').textContent=n?`Show ${n} product${n===1?'':'s'}`:'Nothing matches'; };
   $$('#sheet .chip[data-fk]').forEach(c=>c.onclick=()=>{
-    const k=c.dataset.fk, v=c.dataset.fv;
-    cf[k]= cf[k]===v ? '' : v;                       // tap to toggle
-    $$('#sheet .chip[data-fk="'+k+'"]').forEach(x=>x.classList.toggle('on', x.dataset.fv===cf[k]));
+    const k=c.dataset.fk, v=c.dataset.fv, on=!d[k].includes(v);
+    d[k]= on ? [...d[k],v] : d[k].filter(x=>x!==v);      // tap to toggle
+    c.classList.toggle('on',on); c.setAttribute('aria-pressed',on); count();
   });
-  $('#fApply').onclick=()=>{ cf.pmin=$('#fpmin').value.trim(); cf.pmax=$('#fpmax').value.trim(); closeSheet(); renderActiveFilters(); renderClient(); };
-  $('#fReset').onclick=()=>{ Object.keys(cf).forEach(k=>cf[k]=''); closeSheet(); renderActiveFilters(); renderClient(); };
+  $('#fpmin').oninput=$('#fpmax').oninput=()=>{ d.pmin=$('#fpmin').value.trim(); d.pmax=$('#fpmax').value.trim(); count(); };
+  $('#fApply').onclick=()=>{ cf=d; closeSheet(); renderActiveFilters(); renderClient(); };
+  $('#fReset').onclick=()=>{ cf=noFilters(); closeSheet(); renderActiveFilters(); renderClient(); };
+  count();
 }
 $('#filterBtn').onclick=openFilterPanel;
-function renderClient(){
+function clientMatches(f){
   const raw=$('#q').value.trim().toLowerCase();
   const q=raw.length>=2?raw:''; // a single letter matches almost everything, so wait for two
-  let list=cachedProducts.filter(p=>{
-    if(cf.brand && brandOf(p)!==cf.brand) return false;
-    if(cf.gender && genderOf(p)!==cf.gender) return false;
-    if(cf.category && catOf(p)!==cf.category) return false;
-    if(cf.color && colorOf(p)!==cf.color) return false;
-    if(cf.size && !(p.sizes||[]).some(s=>s.label===cf.size && s.stock>0)) return false;
-    if(cf.pmin && (p.priceMin||0)<Number(cf.pmin)) return false;
-    if(cf.pmax && (p.priceMin||0)>Number(cf.pmax)) return false;
+  const any=(k,v)=>!f[k].length || f[k].includes(v);
+  return cachedProducts.filter(p=>{
+    if(!any('brand',brandOf(p)) || !any('gender',genderOf(p)) || !any('category',catOf(p)) || !any('color',colorOf(p))) return false;
+    if(f.size.length && !(p.sizes||[]).some(s=>f.size.includes(s.label) && s.stock>0)) return false;
+    if(f.pmin && (p.priceMin||0)<Number(f.pmin)) return false;
+    if(f.pmax && (p.priceMin||0)>Number(f.pmax)) return false;
     if(q){ const hay=(nameOf(p)+' '+brandOf(p)+' '+colorOf(p)+' '+p.id).toLowerCase(); if(!hay.includes(q)) return false; }
     return true;
   });
-  const sort=$('#sortBy').value;
+}
+function renderClient(){
+  const list=clientMatches(cf), sort=$('#sortBy').value;
   list.sort((a,b)=>{
     if(sort==='price_asc') return (a.priceMin||0)-(b.priceMin||0);
     if(sort==='price_desc') return (b.priceMin||0)-(a.priceMin||0);
